@@ -1,6 +1,6 @@
 // Offline support: the whole app is cached on the phone. Bump VERSION on
 // every release so phones pick up the new files.
-const VERSION = '1.3.1';
+const VERSION = '1.4.0';
 const CACHE = `bloom-${VERSION}`;
 const FILES = [
   './',

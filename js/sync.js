@@ -8,7 +8,7 @@
 
 import * as fb from './firebase.js';
 import { encryptJSON, decryptJSON, newKey, randomId, packCode, unpackCode } from './crypto.js';
-import { exportable, partnerView, normalize } from './store.js';
+import { exportable, partnerView, normalize, cleanDays } from './store.js';
 
 const PAIR_PREFIX = 'BP1';
 const RECOVERY_PREFIX = 'BR1';
@@ -89,12 +89,18 @@ export async function pushNow(app) {
         pushAgain = false;
         const sync = app.state.sync;
         if (!sync) return;
+        const before = app.state.updatedAt;
         const s = await getSession(sync);
-        const ownerBlob = await encryptJSON(sync.ownerKey, exportable(app.state), ownerPath(sync));
+        // The owner copy also carries the current partner code, so restoring
+        // from an older recovery code can't bring back a code she has reset.
+        const ownerData = { ...exportable(app.state), partnerAccess: { d: sync.partnerDocId, k: sync.partnerKey } };
+        const ownerBlob = await encryptJSON(sync.ownerKey, JSON.parse(JSON.stringify(ownerData)), ownerPath(sync));
         await fb.putBlob(s, ownerPath(sync), ownerBlob);
         const pPath = partnerPath(sync.uid, sync.partnerDocId);
         const partnerBlob = await encryptJSON(sync.partnerKey, partnerView(app.state), pPath);
         await fb.putBlob(s, pPath, partnerBlob);
+        // Anything changed while uploading goes up in another round.
+        if (app.state.updatedAt !== before) pushAgain = true;
         if (app.state.sync === sync) {
           sync.lastSyncedAt = new Date().toISOString();
           sync.dirty = pushAgain;
@@ -157,6 +163,11 @@ export async function restoreFromRecovery(code) {
   } catch {
     throw new fb.SyncError('badcode', 'Could not unlock the data with that code');
   }
+  const pa = data && data.partnerAccess;
+  if (pa && typeof pa.d === 'string' && typeof pa.k === 'string') {
+    sync.partnerDocId = pa.d;
+    sync.partnerKey = pa.k;
+  }
   const restored = normalize({ ...data, role: 'owner' });
   restored.sync = sync;
   return restored;
@@ -200,7 +211,15 @@ export async function fetchPartnerData(partner) {
   } catch {
     throw new fb.SyncError('badcode', 'Could not unlock the shared data');
   }
-  partner.data = data;
+  // Only keep what the app knows how to show.
+  const clean = normalize({ settings: data && data.settings, profile: { name: data && data.name } });
+  partner.data = {
+    name: clean.profile.name,
+    offBirthControl: !!(data && data.offBirthControl),
+    settings: clean.settings,
+    days: cleanDays(data && data.days),
+    updatedAt: (data && data.updatedAt) || null,
+  };
   partner.revoked = false;
   partner.fetchedAt = new Date().toISOString();
   return partner;

@@ -44,6 +44,10 @@ function isoAdd(iso, n) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d
   await shot(owner, '01-welcome');
   await tap(owner, '[data-step="setup"]');
   await owner.fill('[data-ob="name"]', 'Mia');
+  await owner.fill('[data-ob="lastStart"]', isoAdd(today, 5));
+  await tap(owner, '[data-action="onboard-finish"]');
+  assert.match(await owner.textContent('#toast'), /in the future/, 'future start date refused');
+  assert.ok(await owner.locator('[data-action="onboard-finish"]').count(), 'still on setup');
   await owner.fill('[data-ob="lastStart"]', isoAdd(today, -9));
   await tap(owner, '[data-ob="offBirthControl"]');
   await shot(owner, '02-setup');
@@ -79,8 +83,18 @@ function isoAdd(iso, n) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d
   assert.equal(await owner.locator('.sheet [data-input="temp"]').count(), 0, 'no temperature field');
   await owner.waitForTimeout(500);
   await shot(owner, '04-day-editor');
-  await tap(owner, '.sheet [data-action="close-sheet"]');
+  // Type, then tap a chip at once (before the typing auto-save): nothing is lost.
+  await owner.locator('.sheet [data-input="note"]').pressSequentially(' today', { delay: 0 });
+  await owner.evaluate(() => document.querySelector('.sheet [data-field="moods"][data-value="calm"]').click());
+  assert.equal(await owner.inputValue('.sheet [data-input="note"]'), 'Felt good, went for a run today', 'note kept after chip tap');
+  await owner.evaluate(() => document.querySelector('.sheet [data-field="moods"][data-value="calm"]').click());
+  await owner.locator('.sheet [data-input="note"]').focus();
+  await owner.keyboard.press('End');
+  await owner.locator('.sheet [data-input="note"]').pressSequentially('!', { delay: 0 });
+  await owner.evaluate(() => document.querySelector('.sheet [data-action="close-sheet"]').click());
   await owner.waitForTimeout(300);
+  assert.equal((await owner.evaluate((t) => window.__bloom.state.days[t], today)).note, 'Felt good, went for a run today!', 'note saved on close');
+  await owner.evaluate((t) => window.__bloom.change((st) => { st.days[t].note = 'Felt good, went for a run'; }), today);
   const saved = await owner.evaluate((t) => window.__bloom.state.days[t], today);
   assert.deepEqual(saved.moods, ['happy']);
   assert.equal(saved.note, 'Felt good, went for a run');
@@ -226,6 +240,24 @@ function isoAdd(iso, n) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d
   assert.ok((await partner.textContent('main')).includes('Sharing was turned off'), 'old code revoked');
   await shot(partner, '14-partner-revoked');
 
+  // Restoring from a recovery code saved before the reset keeps the NEW partner code.
+  await owner.waitForFunction(() => !window.__bloom.state.sync.dirty, null, { timeout: 15000 });
+  const oldRecCtx = await newPhone(browser);
+  const oldRec = await oldRecCtx.newPage();
+  watch(oldRec, 'old-recovery');
+  await oldRec.goto(BASE);
+  await tap(oldRec, '[data-step="restore"]');
+  await oldRec.fill('[data-ob="recovery"]', recovery);
+  await tap(oldRec, '[data-action="restore"]');
+  await oldRec.waitForSelector('.ring-day', { timeout: 15000 });
+  const [ownPd, recPd] = await Promise.all([owner, oldRec].map((p) => p.evaluate(() => window.__bloom.state.sync.partnerDocId)));
+  assert.equal(recPd, ownPd, 'old recovery code does not bring back the reset partner code');
+  await oldRec.waitForFunction(() => !window.__bloom.state.sync.dirty, null, { timeout: 15000 });
+  await oldRecCtx.close();
+  await tap(partner, '[data-action="partner-refresh"]');
+  await partner.waitForTimeout(1500);
+  assert.ok((await partner.textContent('main')).includes('Sharing was turned off'), 'old code still revoked');
+
   // Wrong code is rejected nicely.
   const strangerCtx = await newPhone(browser);
   const stranger = await strangerCtx.newPage();
@@ -269,6 +301,23 @@ function isoAdd(iso, n) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d
   await shot(owner, '15-lock');
   for (const k of '1111') await tap(owner, `[data-pin="${k}"]`);
   await owner.waitForSelector('.err-text');
+  for (const k of '1234') await tap(owner, `[data-pin="${k}"]`);
+  await owner.waitForSelector('.tabs');
+  // Leaving the app with a dialog open: the lock must not leave it usable.
+  await tap(owner, '[data-view="settings"]');
+  await tap(owner, '[data-action="show-recovery"]');
+  await owner.waitForSelector('[data-dlg="1"]');
+  await owner.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    const real = Date.now; Date.now = () => real() + 120000;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Date.now = real;
+  });
+  await owner.waitForSelector('.pin');
+  assert.equal(await owner.locator('[data-dlg]').count(), 0, 'dialog closed on lock');
+  assert.equal(await owner.locator('.sheet .code-block').count(), 0, 'recovery code not shown');
   for (const k of '1234') await tap(owner, `[data-pin="${k}"]`);
   await owner.waitForSelector('.tabs');
 

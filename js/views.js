@@ -168,7 +168,7 @@ function chipsList(list) {
   return list.map((x) => `<span class="chip small static">${esc(cap(x))}</span>`).join('');
 }
 
-function entrySummary(e, unit) {
+function entrySummary(e) {
   if (!e) return '';
   const bits = [];
   if (e.flow) bits.push(`<span class="chip small static ${isPeriodFlow(e.flow) ? 'chip-period' : ''}">${FLOW_LABEL[e.flow]}${isPeriodFlow(e.flow) ? ' flow' : ''}</span>`);
@@ -405,7 +405,7 @@ export function dayInfoSheet(app, date, partner) {
     ${sheetHeader(date, today, false)}
     <div class="sheet-body">
       ${lines.join('')}
-      ${hasRest ? `<h3>${partner ? 'She logged' : 'Logged'}</h3>${entrySummary(rest, settings.tempUnit)}` : ''}
+      ${hasRest ? `<h3>${partner ? 'She logged' : 'Logged'}</h3>${entrySummary(rest)}` : ''}
       ${date > today && !partner ? '<p class="hint">You can log a day once it arrives.</p>' : ''}
       <div class="sheet-foot"><span></span><button class="btn primary" data-action="close-sheet">Close</button></div>
     </div>`;
@@ -699,7 +699,7 @@ export function partnerTodayView(app) {
   const c = a.current;
   const e = data.days[today];
   const feeling = e && (e.moods || e.symptoms)
-    ? `<section class="card"><h2 class="card-title">How she's feeling today</h2>${entrySummary({ moods: e.moods, symptoms: e.symptoms }, '')}</section>`
+    ? `<section class="card"><h2 class="card-title">How she's feeling today</h2>${entrySummary({ moods: e.moods, symptoms: e.symptoms })}</section>`
     : '';
   const phaseKey = c ? (c.onPeriod ? 'menstrual' : c.phase) : null;
   return `

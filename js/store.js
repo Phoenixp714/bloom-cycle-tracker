@@ -19,7 +19,7 @@ export function defaultState() {
     version: SCHEMA_VERSION,
     role: null, // 'owner' | 'partner'
     profile: { name: '', offBirthControl: false },
-    settings: { cycleLength: 28, periodLength: 5, lutealLength: 14, tempUnit: 'F' },
+    settings: { cycleLength: 28, periodLength: 5, lutealLength: 14 },
     days: {},
     share: { moods: true, symptoms: true, notes: false, sex: false, body: false },
     sync: null, // owner: { uid, refreshToken, ownerDocId, ownerKey, partnerDocId, partnerKey, lastSyncedAt, dirty }
@@ -78,7 +78,6 @@ export function normalize(raw) {
     s.settings.cycleLength = clampInt(raw.settings.cycleLength, 15, 90, 28);
     s.settings.periodLength = clampInt(raw.settings.periodLength, 1, 15, 5);
     s.settings.lutealLength = clampInt(raw.settings.lutealLength, 8, 18, 14);
-    s.settings.tempUnit = raw.settings.tempUnit === 'C' ? 'C' : 'F';
   }
   s.days = cleanDays(raw.days);
   if (raw.share) for (const k of Object.keys(s.share)) if (k in raw.share) s.share[k] = !!raw.share[k];

@@ -100,7 +100,15 @@ export function closeSheet() {
 }
 
 // ---------- Dialog ----------
+let dialogDone = null;
+
+// Dismisses an open dialog as if Cancel was tapped (used when the app locks).
+export function cancelDialog() {
+  if (dialogDone) dialogDone(false);
+}
+
 export function confirmDialog({ title, body = '', ok = 'OK', cancel = 'Cancel', danger = false }) {
+  cancelDialog();
   return new Promise((resolve) => {
     const wrap = document.getElementById('dialog-wrap');
     wrap.innerHTML = `
@@ -114,6 +122,7 @@ export function confirmDialog({ title, body = '', ok = 'OK', cancel = 'Cancel', 
       </div>`;
     wrap.hidden = false;
     const done = (v) => {
+      dialogDone = null;
       wrap.hidden = true;
       wrap.innerHTML = '';
       wrap.removeEventListener('click', onClick);
@@ -125,6 +134,7 @@ export function confirmDialog({ title, body = '', ok = 'OK', cancel = 'Cancel', 
       else if (e.target === wrap && cancel) done(false);
     };
     wrap.addEventListener('click', onClick);
+    dialogDone = done;
   });
 }
 

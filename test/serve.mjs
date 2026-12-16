@@ -21,6 +21,12 @@ http.createServer((req, res) => {
   if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
     res.writeHead(404); return res.end('not found');
   }
+  if (p === '/index.html' && process.env.EMULATOR) {
+    // Let the page reach the local emulators (the real app only talks to Google).
+    const html = fs.readFileSync(file, 'utf8').replace('https://firestore.googleapis.com', 'https://firestore.googleapis.com http://127.0.0.1:*');
+    res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+    return res.end(html);
+  }
   res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
   fs.createReadStream(file).pipe(res);
 }).listen(port, '127.0.0.1', () => console.log(`http://127.0.0.1:${port}/`));

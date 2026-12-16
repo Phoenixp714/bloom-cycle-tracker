@@ -6,10 +6,10 @@ import { hashPin } from './crypto.js';
 import * as sync from './sync.js';
 import * as V from './views.js';
 import {
-  toast, openSheet, updateSheet, closeSheet, sheetIsOpen, confirmDialog, copyText, esc, icon,
+  toast, openSheet, updateSheet, closeSheet, sheetIsOpen, confirmDialog, cancelDialog, copyText, esc, icon,
 } from './ui.js';
 
-const VERSION = '1.3.1';
+const VERSION = '1.4.0';
 const LOCK_AFTER_MS = 60 * 1000;
 const PARTNER_REFRESH_MS = 5 * 60 * 1000;
 
@@ -130,6 +130,7 @@ function go(view) {
 // ---------- Day editor ----------
 
 function openDay(date) {
+  flushInput();
   app.sheetDate = date;
   const html = app.state.role === 'partner' ? V.dayInfoSheet(app, date, true) : V.dayEditor(app, date);
   if (sheetIsOpen()) updateSheet(html);
@@ -137,6 +138,7 @@ function openDay(date) {
 }
 
 function refreshDaySheet() {
+  flushInput();
   if (app.sheetDate) updateSheet(V.dayEditor(app, app.sheetDate));
 }
 
@@ -182,6 +184,7 @@ document.addEventListener('click', async (ev) => {
       if (el.dataset.date <= today) openDay(el.dataset.date);
       return;
     case 'close-sheet':
+      flushInput();
       return closeSheet();
     case 'period-start': {
       editDay(today, (e) => { if (!e.flow || e.flow === 'spotting') e.flow = 'medium'; });
@@ -204,11 +207,13 @@ document.addEventListener('click', async (ev) => {
       return render();
     }
     case 'pick': {
+      flushInput();
       const { field, value } = el.dataset;
       editDay(app.sheetDate, (e) => { e[field] = e[field] === value ? undefined : value; });
       return refreshDaySheet();
     }
     case 'toggle': {
+      flushInput();
       const { field, value } = el.dataset;
       editDay(app.sheetDate, (e) => {
         const list = new Set(e[field] || []);
@@ -218,6 +223,7 @@ document.addEventListener('click', async (ev) => {
       return refreshDaySheet();
     }
     case 'clear-day': {
+      flushInput();
       const date = app.sheetDate;
       const ok = await confirmDialog({ title: 'Clear this day?', body: 'Everything logged for this day will be removed.', ok: 'Clear', danger: true });
       if (!ok) return;
@@ -327,33 +333,35 @@ document.addEventListener('keydown', (ev) => {
 });
 
 // Text inputs in the day editor save without re-rendering (keeps focus).
-let inputTimer = null;
+// Typing is saved shortly after it stops, and right away before anything
+// redraws the day (so a tap on a chip can never undo what was typed).
+let pendingInput = null; // { timer, date, field, value }
+function flushInput() {
+  if (!pendingInput) return;
+  const { timer, date, field, value } = pendingInput;
+  clearTimeout(timer);
+  pendingInput = null;
+  const cur = (app.state.days[date] || {})[field] || '';
+  if (cur !== value) editDay(date, (e) => { e[field] = value; });
+}
+
+let nameTimer = null;
 document.addEventListener('input', (ev) => {
   const t = ev.target;
   if (t.dataset.input && app.sheetDate) {
-    const field = t.dataset.input;
-    const date = app.sheetDate;
-    const value = t.value;
-    clearTimeout(inputTimer);
-    inputTimer = setTimeout(() => {
-      editDay(date, (e) => { e[field] = value; });
-    }, 400);
+    if (pendingInput) clearTimeout(pendingInput.timer);
+    pendingInput = { date: app.sheetDate, field: t.dataset.input, value: t.value, timer: setTimeout(flushInput, 400) };
   }
   if (t.dataset.ob) captureOnboardInputs();
   if (t.dataset.setting === 'name') {
-    clearTimeout(inputTimer);
-    inputTimer = setTimeout(() => app.change((st) => { st.profile.name = t.value.trim().slice(0, 40); }), 400);
+    clearTimeout(nameTimer);
+    nameTimer = setTimeout(() => app.change((st) => { st.profile.name = t.value.trim().slice(0, 40); }), 400);
   }
 });
 
 document.addEventListener('change', (ev) => {
   const t = ev.target;
-  if (t.dataset.input && app.sheetDate) {
-    // Flush right away when the field loses focus.
-    clearTimeout(inputTimer);
-    const field = t.dataset.input;
-    editDay(app.sheetDate, (e) => { e[field] = t.value; });
-  }
+  if (t.dataset.input && app.sheetDate) flushInput(); // the field lost focus
   if (t.dataset.toggle === 'share') {
     app.change((st) => { st.share[t.dataset.key] = t.checked; });
     toast(t.checked ? 'Now shared with your partner' : 'No longer shared');
@@ -378,17 +386,23 @@ function finishOnboarding() {
   captureOnboardInputs();
   const o = app.onboard;
   const today = app.today();
+  if (o.lastStart && o.lastStart > today) {
+    toast("That date is in the future. Pick the day your last period started, or leave it empty.", 4500);
+    return;
+  }
   app.state = normalize({
     ...defaultState(),
     role: 'owner',
     profile: { name: o.name.trim(), offBirthControl: !!o.offBirthControl },
-    settings: { cycleLength: o.cycleLength, periodLength: o.periodLength, lutealLength: 14, tempUnit: 'F' },
+    settings: { cycleLength: o.cycleLength, periodLength: o.periodLength, lutealLength: 14 },
   });
+  let added = false;
   if (o.lastStart && o.lastStart <= today) {
     for (let i = 0; i < o.periodLength; i++) {
       const d = addDays(o.lastStart, i);
       if (d > today) break;
       app.state.days[d] = { flow: 'medium' };
+      added = true;
     }
   }
   app.state.updatedAt = new Date().toISOString();
@@ -396,7 +410,7 @@ function finishOnboarding() {
   app.view = 'today';
   render();
   window.scrollTo(0, 0);
-  if (o.lastStart) toast('Period days added. You can adjust them on the calendar.', 4000);
+  if (added) toast('Period days added. You can adjust them on the calendar.', 4000);
 }
 
 async function doPair() {
@@ -501,7 +515,7 @@ function qrSvg(text) {
 
 function showPairing() {
   const s = app.state.sync;
-  if (!s) return;
+  if (!s || app.locked) return;
   const code = sync.pairingCode(s);
   const link = pairingLink(code);
   openSheet(`
@@ -567,7 +581,7 @@ async function showRecovery() {
     body: 'This code unlocks <b>all</b> of your data. Never send it to anyone, including your partner.',
     ok: 'Show it',
   });
-  if (!ok) return;
+  if (!ok || app.locked || !app.state.sync) return;
   const code = sync.recoveryCode(app.state.sync);
   openSheet(`
     <div class="sheet-head"><span></span><div class="sheet-title"><h2>Recovery code</h2></div>
@@ -707,7 +721,17 @@ async function wipeAll() {
   });
   if (!ok) return;
   if (app.state.sync) {
-    try { await sync.disableSharing(app); } catch { /* offline: still wipe locally */ }
+    try {
+      await sync.disableSharing(app);
+    } catch {
+      const anyway = await confirmDialog({
+        title: "Couldn't reach the internet",
+        body: 'Sharing could not be turned off online, so your partner would keep seeing the last shared data. Delete from this phone anyway?',
+        ok: 'Delete anyway',
+        danger: true,
+      });
+      if (!anyway) return;
+    }
   }
   resetApp();
 }
@@ -752,8 +776,9 @@ async function partnerRecode() {
     ok: 'Continue',
   });
   if (!ok) return;
+  const lock = app.state.lock;
   app.state = defaultState();
-  app.state.lock = null;
+  app.state.lock = lock;
   app.persist();
   app.onboard.step = 'pair';
   app.onboard.code = '';
@@ -803,12 +828,22 @@ document.addEventListener('visibilitychange', () => {
     if (app.state.sync && app.state.sync.dirty) sync.pushNow(app).catch(() => {});
     return;
   }
-  if (app.state.lock && hiddenAt && Date.now() - hiddenAt > LOCK_AFTER_MS) {
+  const away = hiddenAt ? Date.now() - hiddenAt : 0;
+  hiddenAt = null;
+  // A new version was downloaded while the app was open: load it now,
+  // between uses, rather than in the middle of logging something.
+  if (updateReady && away > 1000 && !sheetIsOpen()) {
+    flushInput();
+    location.reload();
+    return;
+  }
+  if (app.state.lock && away > LOCK_AFTER_MS) {
     app.locked = true;
     app.pin = { mode: 'unlock', entered: '', error: '' };
+    cancelDialog();
+    flushInput();
     closeSheet();
   }
-  hiddenAt = null;
   if (!app.locked) {
     if (app.state.role === 'partner') {
       const p = app.state.partner;
@@ -827,6 +862,15 @@ setInterval(() => {
   if (!document.hidden && !app.locked && app.state.role === 'partner') refreshPartner();
 }, PARTNER_REFRESH_MS);
 
+// Keep "today" right if the app is left open past midnight.
+let shownDay = todayISO();
+setInterval(() => {
+  const t = todayISO();
+  if (t === shownDay) return;
+  shownDay = t;
+  if (!sheetIsOpen() && !app.pin) render();
+}, 30 * 1000);
+
 function start() {
   handlePairLink();
   if (app.state.lock) {
@@ -843,6 +887,7 @@ function start() {
   } catch { /* not available (e.g. in a sandboxed preview) */ }
 }
 
+let updateReady = false;
 function registerServiceWorker() {
   if ('serviceWorker' in navigator && location.protocol !== 'file:' && !window.__BLOOM_NO_SW__) {
     navigator.serviceWorker.register('sw.js').then((reg) => {
@@ -850,9 +895,7 @@ function registerServiceWorker() {
         const nw = reg.installing;
         if (!nw) return;
         nw.addEventListener('statechange', () => {
-          if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-            toast('A new version is ready. It will load next time you open Bloom.', 4000);
-          }
+          if (nw.state === 'installed' && navigator.serviceWorker.controller) updateReady = true;
         });
       });
     }).catch(() => {});
