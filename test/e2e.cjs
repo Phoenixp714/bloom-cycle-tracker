@@ -19,10 +19,10 @@ async function newPhone(browser, opts = {}) {
     viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
     acceptDownloads: true, colorScheme: opts.dark ? 'dark' : 'light', serviceWorkers: opts.sw ? 'allow' : 'block',
   });
-  await ctx.addInitScript((sw) => {
-    window.__BLOOM_EMULATOR__ = { auth: 'http://127.0.0.1:9099', firestore: 'http://127.0.0.1:8080' };
+  await ctx.addInitScript(([sw, REAL]) => {
+    if (!REAL) window.__BLOOM_EMULATOR__ = { auth: 'http://127.0.0.1:9099', firestore: 'http://127.0.0.1:8080' };
     if (!sw) window.__BLOOM_NO_SW__ = true;
-  }, !!opts.sw);
+  }, [!!opts.sw, !!process.env.REAL]);
   return ctx;
 }
 

@@ -72,7 +72,9 @@ EMULATOR=1 node test/serve.mjs
 node test/e2e.cjs
 ```
 
-The end-to-end tests need Playwright with Chromium.
+The end-to-end tests need Playwright with Chromium. To run them against the real
+Firebase project instead, start `node test/serve.mjs` without `EMULATOR` and run
+`REAL=1 node test/e2e.cjs`.
 
 ## How predictions work
 
