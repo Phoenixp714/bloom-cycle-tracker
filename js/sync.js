@@ -12,6 +12,9 @@ import {
   newShortCode, formatShortCode, parseShortCode, shortCodeSecrets,
 } from './crypto.js';
 import { exportable, partnerView, normalize, cleanDays } from './store.js';
+import { analyze } from './cycle.js';
+import { eventsFrom } from './schedule.js';
+import { todayISO } from './dates.js';
 
 const PAIR_PREFIX = 'BP1';
 const RECOVERY_PREFIX = 'BR1';
@@ -41,6 +44,13 @@ async function getSession(acct) {
   return s;
 }
 
+// A signed-in session for this phone (her account, or the partner's).
+export async function sessionFor(app) {
+  if (app.state.role === 'partner') return getSession(app.state.partner);
+  if (!app.state.sync) throw new fb.SyncError('config', 'Sharing is off');
+  return getSession(app.state.sync);
+}
+
 // ---------- Owner ----------
 
 export async function enableSharing(app) {
@@ -54,6 +64,7 @@ export async function enableSharing(app) {
     partnerDocId: randomId(18),
     partnerKey: newKey(),
     recoveryShort: newShortCode(),
+    eventsId: randomId(24),
     recoverySaved: false,
     lastSyncedAt: null,
     dirty: true,
@@ -132,10 +143,11 @@ export async function pushNow(app) {
         const sync = app.state.sync;
         if (!sync) return;
         const before = app.state.updatedAt;
+        if (!sync.eventsId) sync.eventsId = randomId(24);
         const s = await getSession(sync);
         // The owner copy also carries the current partner code, so restoring
         // from an older recovery code can't bring back a code she has reset.
-        const ownerData = { ...exportable(app.state), partnerAccess: { d: sync.partnerDocId, k: sync.partnerKey } };
+        const ownerData = { ...exportable(app.state), partnerAccess: { d: sync.partnerDocId, k: sync.partnerKey, e: sync.eventsId } };
         const ownerBlob = await encryptJSON(sync.ownerKey, JSON.parse(JSON.stringify(ownerData)), ownerPath(sync));
         await fb.putBlob(s, ownerPath(sync), ownerBlob);
         const pPath = partnerPath(sync.uid, sync.partnerDocId);
@@ -143,6 +155,7 @@ export async function pushNow(app) {
         await fb.putBlob(s, pPath, partnerBlob);
         // Anything changed while uploading goes up in another round.
         if (app.state.updatedAt !== before) pushAgain = true;
+        try { await saveEvents(app, s); } catch { /* retried on the next push */ }
         if (!sync.recoverySaved) {
           // Never let this hold up syncing; it's retried on the next push.
           try { await saveRecovery(app); } catch { /* retried later */ }
@@ -168,11 +181,32 @@ export async function pushNow(app) {
   return pushing;
 }
 
+// Upcoming dates for reminders (not encrypted: the reminder sender reads
+// them). Only written when they change.
+export async function saveEvents(app, session) {
+  const sync = app.state.sync;
+  if (!sync) return;
+  if (!sync.eventsId) sync.eventsId = randomId(24);
+  const ev = eventsFrom(analyze(app.state.days, app.state.settings, todayISO()));
+  const hash = JSON.stringify([sync.eventsId, ev]);
+  if (hash === sync.eventsHash) return;
+  const s = session || await getSession(sync);
+  await fb.putDoc(s, `events/${sync.eventsId}`, { owner: sync.uid, ...ev, updated: new Date().toISOString() });
+  if (app.state.sync === sync) {
+    sync.eventsHash = hash;
+    app.persist({ silent: true });
+  }
+}
+
 // New partner code; the old one stops working.
 export async function resetPartnerAccess(app) {
   const sync = app.state.sync;
   const s = await getSession(sync);
   await fb.deleteBlob(s, partnerPath(sync.uid, sync.partnerDocId));
+  // A new reminder schedule id too, so the old code's reminders stop.
+  if (sync.eventsId) await fb.deleteDoc(s, `events/${sync.eventsId}`);
+  sync.eventsId = randomId(24);
+  sync.eventsHash = null;
   sync.partnerDocId = randomId(18);
   sync.partnerKey = newKey();
   sync.dirty = true;
@@ -192,6 +226,7 @@ export async function disableSharing(app) {
       if (err.code !== 'denied') throw err;
     }
   }
+  if (sync.eventsId) await fb.deleteDoc(s, `events/${sync.eventsId}`);
   await fb.deleteBlob(s, partnerPath(sync.uid, sync.partnerDocId));
   await fb.deleteBlob(s, ownerPath(sync));
   app.state.sync = null;
@@ -244,6 +279,7 @@ export async function restoreFromRecovery(code) {
   if (pa && typeof pa.d === 'string' && typeof pa.k === 'string') {
     sync.partnerDocId = pa.d;
     sync.partnerKey = pa.k;
+    if (typeof pa.e === 'string') sync.eventsId = pa.e;
   }
   const restored = normalize({ ...data, role: 'owner' });
   restored.sync = sync;
@@ -295,6 +331,7 @@ export async function fetchPartnerData(partner) {
     offBirthControl: !!(data && data.offBirthControl),
     settings: clean.settings,
     days: cleanDays(data && data.days),
+    eventsId: data && typeof data.eventsId === 'string' && /^[\w-]{20,64}$/.test(data.eventsId) ? data.eventsId : null,
     updatedAt: (data && data.updatedAt) || null,
   };
   partner.revoked = false;

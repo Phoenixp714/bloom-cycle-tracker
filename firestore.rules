@@ -34,6 +34,38 @@ service cloud.firestore {
         && request.resource.data.ct.size() < 10000;
       allow delete: if request.auth != null && resource.data.owner == request.auth.uid;
     }
+    // Reminders. events: her upcoming dates (no logs). subs: one per phone
+    // with reminders on (push address, time zone, choices). The reminder
+    // sender reads both with an admin key; phones only touch their own.
+    match /events/{id} {
+      allow get: if request.auth != null;
+      allow list: if false;
+      allow create: if request.auth != null
+        && id.size() >= 20
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.keys().hasOnly(['owner', 'periods', 'ovulations', 'fertileStarts', 'lastStart', 'updated']);
+      allow update: if request.auth != null
+        && resource.data.owner == request.auth.uid
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.keys().hasOnly(['owner', 'periods', 'ovulations', 'fertileStarts', 'lastStart', 'updated']);
+      allow delete: if request.auth != null && resource.data.owner == request.auth.uid;
+    }
+    match /subs/{id} {
+      allow get, list: if false;
+      allow create: if request.auth != null
+        && id.size() >= 20
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.keys().hasOnly(['owner', 'role', 'eventsId', 'tz', 'prefs', 'name', 'push', 'updated', 'sent']);
+      allow update: if request.auth != null
+        && resource.data.owner == request.auth.uid
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.keys().hasOnly(['owner', 'role', 'eventsId', 'tz', 'prefs', 'name', 'push', 'updated', 'sent']);
+      allow delete: if request.auth != null && resource.data.owner == request.auth.uid;
+    }
+    // The reminder sender's public key (public by design).
+    match /config/push {
+      allow get: if true;
+    }
     match /{document=**} {
       allow read, write: if false;
     }

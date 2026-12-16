@@ -54,6 +54,28 @@ Sync uses a free Firebase project (Google). Only encrypted data is stored there.
 The Firebase web API key is not a secret: it only identifies the project.
 Access is limited by the security rules, and the data is encrypted.
 
+## Reminders (one time, free)
+
+Push reminders (period coming, ovulation, her period started, and your own
+custom ones) are sent by a small job that runs every hour on GitHub Actions
+([`.github/workflows/reminders.yml`](.github/workflows/reminders.yml), code in
+[`server/`](server/)). It reads each phone's reminder choices and her upcoming
+dates (never her logs), and sends each reminder once.
+
+1. Publish the latest [`firestore.rules`](firestore.rules) (see step 4 above).
+2. Firebase console → gear icon → **Project settings → Service accounts →
+   Generate new private key**. A `.json` file downloads. Keep it private.
+3. On GitHub: **Settings → Secrets and variables → Actions → New repository
+   secret**. Name: `FIREBASE_SERVICE_ACCOUNT`. Value: open the `.json` file in
+   a text editor and paste all of it. Save, then delete the downloaded file.
+4. **Actions → Send reminders → Run workflow.** The first run creates the
+   push keys. After that it runs by itself every hour.
+5. On each phone: open Bloom from the Home Screen → Settings → **Turn on
+   reminders** → Allow. (iPhone needs iOS 16.4 or newer.)
+
+Reminders can arrive up to about an hour after the chosen time, since GitHub
+runs the job hourly and sometimes a little late.
+
 ## Hosting
 
 The app is plain static files, so any static host works. This repository is
@@ -74,6 +96,7 @@ End-to-end tests run against the local Firebase emulators:
 npx firebase-tools emulators:start --only auth,firestore --project demo-bloom
 EMULATOR=1 node test/serve.mjs
 node test/e2e.cjs
+(cd server && npm ci) && node test/reminders-e2e.cjs   # needs openssl
 ```
 
 The end-to-end tests need Playwright with Chromium. To run them against the real

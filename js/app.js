@@ -4,12 +4,13 @@ import { load, save, wipe, normalize, cleanEntry, exportable, defaultState } fro
 import { todayISO, addDays, parts } from './dates.js';
 import { hashPin } from './crypto.js';
 import * as sync from './sync.js';
+import * as rem from './reminders.js';
 import * as V from './views.js';
 import {
   toast, openSheet, updateSheet, closeSheet, sheetIsOpen, confirmDialog, cancelDialog, copyText, esc, icon,
 } from './ui.js';
 
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const LOCK_AFTER_MS = 60 * 1000;
 const PARTNER_REFRESH_MS = 5 * 60 * 1000;
 
@@ -67,6 +68,7 @@ const app = {
         // Retry later; sooner when the connection comes back.
         sync.schedulePush(this, s.error === 'network' ? 30000 : 120000);
       }
+      rem.refresh(this); // her dates or partner code may have changed
       if (!sheetIsOpen() && (this.view === 'settings' || this.view === 'today')) render();
     }
   },
@@ -315,6 +317,48 @@ document.addEventListener('click', async (ev) => {
       return partnerRecode();
     case 'unpair':
       return unpair();
+    case 'rem-on':
+      return remindersOn();
+    case 'rem-off': {
+      const ok = await confirmDialog({ title: 'Turn off reminders?', body: 'This phone will stop getting Bloom notifications.', ok: 'Turn off' });
+      if (!ok) return;
+      try {
+        await rem.turnOff(app);
+        toast('Reminders turned off');
+      } catch (err) {
+        toast(syncErrorText(err), 4500);
+      }
+      return render();
+    }
+    case 'rem-add':
+      return openSheet(V.reminderEditor(app));
+    case 'rem-save': {
+      const text = document.getElementById('rem-text').value.trim();
+      if (!text) {
+        toast('Type a message for the reminder.');
+        document.getElementById('rem-text').focus();
+        return;
+      }
+      const event = document.getElementById('rem-event').value;
+      const offset = Number(document.getElementById('rem-offset').value);
+      const time = document.getElementById('rem-time').value;
+      if (rem.get(app).prefs.custom.length >= 20) {
+        toast('You can have up to 20 of your own reminders.');
+        return;
+      }
+      rem.updatePrefs(app, (p) => {
+        p.custom.push({ id: Math.random().toString(36).slice(2, 10), text, event, offset, time: time || p.time });
+      });
+      closeSheet();
+      toast('Reminder added');
+      return render();
+    }
+    case 'rem-delete': {
+      const ok = await confirmDialog({ title: 'Delete this reminder?', ok: 'Delete', danger: true });
+      if (!ok) return;
+      rem.updatePrefs(app, (p) => { p.custom = p.custom.filter((c) => c.id !== el.dataset.id); });
+      return render();
+    }
     default:
   }
 });
@@ -365,6 +409,16 @@ document.addEventListener('change', (ev) => {
   if (t.dataset.toggle === 'share') {
     app.change((st) => { st.share[t.dataset.key] = t.checked; });
     toast(t.checked ? 'Now shared with your partner' : 'No longer shared');
+  }
+  if (t.dataset.toggle === 'rem') {
+    rem.updatePrefs(app, (p) => { p.builtins[t.dataset.key] = t.checked; });
+  }
+  if (t.dataset.rem === 'time' && t.value) {
+    rem.updatePrefs(app, (p) => { p.time = t.value; });
+    render();
+  }
+  if (t.id === 'rem-event') {
+    t.closest('.rem-when').classList.toggle('daily', t.value === 'daily');
   }
   if (t.dataset.toggle === 'profile') {
     app.change((st) => { st.profile[t.dataset.key] = t.checked; });
@@ -469,6 +523,8 @@ function syncErrorText(err) {
     case 'notfound': return 'Nothing was found for that code.';
     case 'auth': return 'That code has expired or is not valid.';
     case 'config': return 'Sharing is not set up in this copy of the app.';
+    case 'permission': return 'Notifications weren\'t allowed. You can turn them on in your phone\'s Settings → Notifications → Bloom.';
+    case 'notready': return 'Reminders aren\'t switched on for this app yet. Please try again later.';
     default: return 'Something went wrong. Please try again.';
   }
 }
@@ -485,9 +541,11 @@ async function enableSharing() {
   app.busy = true;
   try {
     await sync.enableSharing(app);
+    app.busy = false;
     render();
     showPairing();
   } catch (err) {
+    app.busy = false;
     if (app.state.sync && !app.state.sync.lastSyncedAt) {
       // Keep the set-up; it will finish uploading when back online.
       render();
@@ -567,6 +625,7 @@ async function disableSharing() {
   });
   if (!ok) return;
   try {
+    await rem.turnOff(app, { quiet: true });
     await sync.disableSharing(app);
     toast('Sharing turned off');
   } catch (err) {
@@ -603,6 +662,22 @@ async function showRecovery() {
       <p class="hint">No zeros, ones, O's or I's, so there's nothing to mix up. Capitals don't matter.</p>
       <div class="btn-row center"><button class="btn secondary" data-action="copy-pairing" data-text="${esc(code)}">Copy code</button></div>
     </div>`);
+}
+
+// ---------- Reminders ----------
+
+async function remindersOn() {
+  app.busy = true;
+  render();
+  try {
+    await rem.turnOn(app); // asks for permission first, while the tap still counts
+    toast('Reminders are on');
+  } catch (err) {
+    toast(err.code ? syncErrorText(err) : "Couldn't turn on reminders on this phone.", 5000);
+  } finally {
+    app.busy = false;
+    render();
+  }
 }
 
 // ---------- Backup files ----------
@@ -653,7 +728,9 @@ async function importBackup(file) {
   });
   document.getElementById('import-file').value = '';
   if (!ok) return;
-  const keep = app.state.role === 'owner' ? { sync: app.state.sync, lock: app.state.lock } : { sync: null, lock: app.state.lock };
+  const keep = app.state.role === 'owner'
+    ? { sync: app.state.sync, lock: app.state.lock, reminders: app.state.reminders }
+    : { sync: null, lock: app.state.lock };
   app.state = { ...incoming, ...keep, role: 'owner', partner: null };
   app.change(() => {});
   app.view = 'today';
@@ -719,6 +796,7 @@ async function forgotPin() {
   if (!ok) return;
   const ok2 = await confirmDialog({ title: 'Are you sure?', body: 'This can\'t be undone.', ok: 'Delete everything', danger: true });
   if (!ok2) return;
+  await rem.turnOff(app, { quiet: true });
   resetApp();
 }
 
@@ -745,6 +823,7 @@ async function wipeAll() {
       if (!anyway) return;
     }
   }
+  await rem.turnOff(app, { quiet: true });
   resetApp();
 }
 
@@ -770,6 +849,7 @@ async function refreshPartner(manual = false) {
   try {
     await sync.fetchPartnerData(p);
     p.error = null;
+    rem.refresh(app); // her schedule or name may have changed
     if (manual) toast('Up to date');
   } catch (err) {
     p.error = err.code;
@@ -788,6 +868,7 @@ async function partnerRecode() {
     ok: 'Continue',
   });
   if (!ok) return;
+  await rem.turnOff(app, { quiet: true });
   const lock = app.state.lock;
   app.state = defaultState();
   app.state.lock = lock;
@@ -805,6 +886,7 @@ async function unpair() {
     danger: true,
   });
   if (!ok) return;
+  await rem.turnOff(app, { quiet: true });
   resetApp();
 }
 
@@ -813,6 +895,8 @@ async function unpair() {
 function afterUnlock() {
   if (app.state.role === 'partner') refreshPartner();
   else if (app.state.sync && app.state.sync.dirty) sync.pushNow(app).catch(() => {});
+  else if (app.state.sync) sync.saveEvents(app).catch(() => {});
+  rem.refresh(app, 2000);
 }
 
 function handlePairLink() {

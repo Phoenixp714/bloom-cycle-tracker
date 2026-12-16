@@ -118,3 +118,65 @@ export async function deleteBlob(session, path) {
     if (err.code !== 'notfound') throw err;
   }
 }
+
+// ---------- Plain (unencrypted) documents, used for reminders ----------
+
+function toValue(v) {
+  if (v === null || v === undefined) return { nullValue: null };
+  if (typeof v === 'boolean') return { booleanValue: v };
+  if (typeof v === 'number') return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+  if (typeof v === 'string') return { stringValue: v };
+  if (Array.isArray(v)) return { arrayValue: { values: v.map(toValue) } };
+  return { mapValue: { fields: toFields(v) } };
+}
+
+function toFields(obj) {
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) if (v !== undefined) out[k] = toValue(v);
+  return out;
+}
+
+function fromValue(v) {
+  if ('stringValue' in v) return v.stringValue;
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return v.doubleValue;
+  if ('timestampValue' in v) return v.timestampValue;
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(fromValue);
+  if ('mapValue' in v) return fromFields(v.mapValue.fields || {});
+  return null;
+}
+
+function fromFields(fields) {
+  const out = {};
+  for (const [k, v] of Object.entries(fields)) out[k] = fromValue(v);
+  return out;
+}
+
+// Writes only the given top-level fields, leaving any others in place.
+export async function putDoc(session, path, obj) {
+  const mask = Object.keys(obj).map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join('&');
+  await request(`${docUrl(path)}?${mask}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.idToken}` },
+    body: JSON.stringify({ fields: toFields(obj) }),
+  });
+}
+
+export async function getDoc(session, path) {
+  const r = await request(docUrl(path), {
+    headers: { Authorization: `Bearer ${session.idToken}` },
+  });
+  return fromFields(r.fields || {});
+}
+
+// Deleting something that's already gone is fine. (The rules answer a
+// delete of a missing reminder document with "denied", since they check
+// who owns it.)
+export async function deleteDoc(session, path) {
+  try {
+    await deleteBlob(session, path);
+  } catch (err) {
+    if (err.code !== 'denied') throw err;
+  }
+}

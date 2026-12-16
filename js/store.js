@@ -2,6 +2,7 @@
 // module only ever uploads encrypted copies.
 
 import { isValidISO } from './dates.js';
+import { cleanPrefs } from './schedule.js';
 
 const KEY = 'bloom.state.v1';
 const PREV_KEY = 'bloom.state.v1.prev';
@@ -25,6 +26,7 @@ export function defaultState() {
     sync: null, // owner: { uid, refreshToken, ownerDocId, ownerKey, partnerDocId, partnerKey, lastSyncedAt, dirty }
     partner: null, // partner: { uid, refreshToken, ownerUid, docId, key, data, fetchedAt }
     lock: null, // { salt, hash }
+    reminders: null, // { on, subId, prefs, savedHash }
     updatedAt: null,
   };
 }
@@ -84,6 +86,16 @@ export function normalize(raw) {
   if (raw.sync && typeof raw.sync === 'object' && raw.sync.uid) s.sync = { ...raw.sync };
   if (raw.partner && typeof raw.partner === 'object' && raw.partner.docId) s.partner = { ...raw.partner };
   if (raw.lock && raw.lock.salt && raw.lock.hash) s.lock = { salt: raw.lock.salt, hash: raw.lock.hash };
+  const r = raw.reminders;
+  if (r && typeof r === 'object') {
+    s.reminders = {
+      on: !!r.on,
+      subId: typeof r.subId === 'string' ? r.subId : null,
+      prefs: cleanPrefs(r.prefs, s.role === 'partner' ? 'partner' : 'owner'),
+      savedHash: typeof r.savedHash === 'string' ? r.savedHash : null,
+      error: null,
+    };
+  }
   s.updatedAt = raw.updatedAt || null;
   return s;
 }
@@ -153,6 +165,7 @@ export function partnerView(state) {
     settings: state.settings,
     share: state.share,
     days,
+    eventsId: (state.sync && state.sync.eventsId) || null,
     updatedAt: state.updatedAt,
   };
 }

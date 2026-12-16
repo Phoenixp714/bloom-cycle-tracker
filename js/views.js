@@ -11,6 +11,8 @@ import { esc, cap, icon, plural, timeAgo, isStandalone, isIOS } from './ui.js';
 import * as sync from './sync.js';
 import { guideHtml, currentGuideKey } from './guide.js';
 import { findPatterns } from './patterns.js';
+import * as rem from './reminders.js';
+import { BUILT_INS, describe } from './schedule.js';
 
 export const PHASES = {
   menstrual: {
@@ -521,6 +523,83 @@ export function insightsView(app) {
   `;
 }
 
+// ---------- Reminders ----------
+
+function remindersCard(app) {
+  const role = rem.role(app);
+  const r = app.state.reminders;
+  const block = rem.blocker(app);
+  let body;
+  if (block === 'install') {
+    body = '<p class="note">To get reminders, open Bloom from its Home Screen icon. (Needs iOS 16.4 or newer.)</p>';
+  } else if (block === 'unsupported') {
+    body = '<p class="muted">This browser can\'t show notifications.</p>';
+  } else if (block === 'config') {
+    body = '<p class="muted">Reminders aren\'t set up in this copy of the app.</p>';
+  } else if (block === 'sharing') {
+    body = '<p class="muted">Reminders use the same secure connection as partner sharing. Turn on sharing above to use them.</p>';
+  } else if (block === 'waiting') {
+    body = '<p class="muted">Reminders will be available once her phone has the latest version of Bloom. Ask her to open it, then tap Refresh.</p>';
+  } else if (!r || !r.on) {
+    const denied = rem.permission() === 'denied';
+    body = `<p class="muted">${role === 'owner' ? 'Get a notification before your period, on ovulation day and more.' : 'Get a notification when her period starts, before it\'s due and more.'} You choose which ones and when.</p>
+      ${denied ? '<p class="note note-warn">Notifications are turned off for Bloom. Turn them on in your phone\'s Settings → Notifications → Bloom, then try again.</p>' : ''}
+      <button class="btn primary block" data-action="rem-on" ${app.busy ? 'disabled' : ''}>${icon('bell')} Turn on reminders</button>`;
+  } else {
+    const p = r.prefs;
+    const warn = rem.permission() !== 'granted'
+      ? '<p class="note note-warn">Notifications are turned off for Bloom in your phone\'s settings, so reminders can\'t show up.</p>'
+      : r.error ? `<p class="sync-status err">${icon('cloud')} ${r.error === 'network' ? 'Offline: changes will be saved when you reconnect.' : 'Could not save changes. Will retry automatically.'}</p>` : '';
+    const builtins = BUILT_INS[role].map((b) => toggle('rem', b.id, p.builtins[b.id], b.label)).join('');
+    const custom = p.custom.map((c) => `<div class="rem-row">
+        <div><div class="row-title">${esc(c.text)}</div><div class="row-sub">${esc(describe(c, p.time))}</div></div>
+        <button class="icon-btn" data-action="rem-delete" data-id="${esc(c.id)}" aria-label="Delete reminder">${icon('close')}</button>
+      </div>`).join('');
+    body = `${warn}
+      <label class="setting-row"><span>Send at</span><input type="time" class="time-input" data-rem="time" value="${esc(p.time)}"></label>
+      ${builtins}
+      <h3>Your own reminders</h3>
+      ${custom || '<p class="muted small">Add your own, like a supplement or a "plan something nice" nudge.</p>'}
+      <button class="btn secondary block" data-action="rem-add">${icon('plus')} Add a reminder</button>
+      <button class="btn ghost block danger-text" data-action="rem-off">Turn off reminders</button>`;
+  }
+  return `<section class="card" id="reminders"><h2 class="card-title">Reminders</h2>${body}</section>`;
+}
+
+export function reminderEditor(app) {
+  const role = rem.role(app);
+  const p = rem.get(app).prefs;
+  const her = role === 'partner';
+  const offsets = [];
+  for (let d = 10; d >= 1; d--) offsets.push([-d, `${d} day${d === 1 ? '' : 's'} before`]);
+  offsets.push([0, 'On the day']);
+  for (let d = 1; d <= 10; d++) offsets.push([d, `${d} day${d === 1 ? '' : 's'} after`]);
+  const events = [
+    ['period', her ? 'her period starts' : 'my period starts'],
+    ['ovulation', 'ovulation day'],
+    ['fertile', 'the fertile window starts'],
+    ['daily', 'Every day'],
+  ];
+  return `
+    <div class="sheet-head"><span></span><div class="sheet-title"><h2>New reminder</h2></div>
+      <button class="icon-btn" data-action="close-sheet" aria-label="Close">${icon('close')}</button></div>
+    <div class="sheet-body">
+      <label class="field"><span>Message</span>
+        <input type="text" id="rem-text" maxlength="120" placeholder="${her ? 'e.g. Pick up her favorite snacks' : 'e.g. Take your iron supplement'}"></label>
+      <div class="field"><span>When</span>
+        <div class="rem-when">
+          <select id="rem-offset" aria-label="Days">${offsets.map(([v, l]) => `<option value="${v}" ${v === -1 ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          <select id="rem-event" aria-label="Event">${events.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
+        </div>
+      </div>
+      <label class="field"><span>Time</span><input type="time" class="time-input" id="rem-time" value="${esc(p.time)}"></label>
+      <div class="sheet-foot">
+        <button class="btn ghost" data-action="close-sheet">Cancel</button>
+        <button class="btn primary" data-action="rem-save">Save</button>
+      </div>
+    </div>`;
+}
+
 // ---------- Settings (owner) ----------
 
 function stepper(field, value, min, max, unit) {
@@ -581,6 +660,8 @@ export function settingsView(app) {
       <h2 class="card-title">Partner sharing</h2>
       ${sharing}
     </section>
+
+    ${remindersCard(app)}
 
     <section class="card">
       <h2 class="card-title">About you</h2>
@@ -730,6 +811,7 @@ export function partnerSettingsView(app) {
         <button class="btn ghost" data-action="partner-recode">Enter a new code</button>
       </div>
     </section>
+    ${remindersCard(app)}
     <section class="card">
       <h2 class="card-title">App lock</h2>
       <p class="muted">${app.state.lock ? 'A PIN is needed to open the app.' : 'Require a 4-digit PIN to open the app.'}</p>

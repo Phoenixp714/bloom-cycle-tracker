@@ -1,0 +1,16 @@
+{
+  "name": "bloom-reminder-sender",
+  "private": true,
+  "type": "module",
+  "description": "Sends Bloom reminder notifications. Runs hourly on GitHub Actions.",
+  "scripts": {
+    "send": "node send-reminders.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.7.0",
+    "web-push": "^3.6.7"
+  }
+}
