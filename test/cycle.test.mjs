@@ -174,3 +174,19 @@ test('stats summarize history', () => {
   assert.equal(s.avgPeriod, 5);
   assert.deepEqual(s.topSymptoms[0], ['cramps', 2]);
 });
+
+test('phase guide day ranges cover the whole cycle without overlap', async () => {
+  const { phaseRanges } = await import('../js/guide.js');
+  for (const [cycleLength, periodLength] of [[28, 5], [35, 6], [21, 4], [18, 6], [45, 7]]) {
+    const days = logPeriod({}, '2027-01-01', periodLength);
+    const a = analyze(days, { cycleLength, periodLength }, '2027-01-03');
+    const r = phaseRanges(a);
+    const covered = [];
+    for (const k of ['menstrual', 'follicular', 'ovulation', 'luteal']) {
+      if (r[k]) for (let d = r[k][0]; d <= r[k][1]; d++) covered.push(d);
+    }
+    assert.deepEqual(covered, Array.from({ length: cycleLength }, (_, i) => i + 1), `cycle ${cycleLength}`);
+  }
+  const a = analyze(logPeriod({}, '2027-01-01', 5), {}, '2027-01-03');
+  assert.deepEqual(phaseRanges(a), { menstrual: [1, 5], follicular: [6, 9], ovulation: [10, 16], luteal: [17, 28] });
+});

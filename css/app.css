@@ -252,6 +252,33 @@ small { font-size: .82em; }
 .hist-period { position: absolute; left: 0; top: 0; bottom: 0; background: var(--period); border-radius: 6px; max-width: var(--w); }
 .hist-len { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 
+/* ---------- Phase guide ---------- */
+.phase { border-top: 1px solid var(--line); }
+.phase summary {
+  list-style: none; display: flex; align-items: center; gap: 10px; padding: 14px 0; cursor: pointer; min-height: 52px;
+}
+.phase summary::-webkit-details-marker { display: none; }
+.phase summary::after {
+  content: ""; width: 9px; height: 9px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg); margin: -4px 4px 0 6px; transition: transform .15s; flex: none;
+}
+.phase[open] summary::after { transform: rotate(-135deg); margin-top: 4px; }
+.phase-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; background: var(--muted); }
+.phase-period .phase-dot { background: var(--period); }
+.phase-follicular .phase-dot { background: #e8a33d; }
+.phase-fertile .phase-dot { background: var(--fertile); }
+.phase-luteal .phase-dot { background: #8b6fc6; }
+.phase-name { font-weight: 650; flex: 1; }
+.phase-days { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.phase-body { padding: 0 0 14px 22px; font-size: 15px; }
+.phase-body h4 { margin: 16px 0 6px; font-size: 14.5px; }
+.phase-body ul { margin: 6px 0 8px; padding-left: 18px; }
+.phase-body li { margin: 4px 0; }
+.phase-body .foods { list-style: none; padding: 0; }
+.phase-body .foods li { background: var(--card-2); border-radius: 12px; padding: 8px 12px; margin: 6px 0; }
+.link-btn { margin: 8px 0 0 -12px; }
+.link-btn .icon { width: 16px; height: 16px; }
+
 /* ---------- Settings ---------- */
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
 .setting-row > span { flex: 1; }

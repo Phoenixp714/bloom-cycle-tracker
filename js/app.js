@@ -9,7 +9,7 @@ import {
   toast, openSheet, updateSheet, closeSheet, sheetIsOpen, confirmDialog, copyText, esc, icon,
 } from './ui.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const LOCK_AFTER_MS = 60 * 1000;
 const PARTNER_REFRESH_MS = 5 * 60 * 1000;
 
@@ -165,6 +165,17 @@ document.addEventListener('click', async (ev) => {
     case 'go':
       closeSheet();
       return go(el.dataset.view);
+    case 'open-guide': {
+      closeSheet();
+      go('insights');
+      const d = document.getElementById(`phase-${el.dataset.phase}`);
+      if (d) {
+        document.querySelectorAll('details.phase').forEach((x) => { x.open = x === d; });
+        d.scrollIntoView({ block: 'start' });
+        window.scrollBy(0, -12);
+      }
+      return;
+    }
     case 'open-day':
       return openDay(el.dataset.date);
     case 'sheet-day':

@@ -9,6 +9,7 @@ import {
 import { FLOWS, SYMPTOMS, MOODS, DISCHARGE, SEX } from './store.js';
 import { esc, cap, icon, plural, timeAgo, isStandalone, isIOS } from './ui.js';
 import * as sync from './sync.js';
+import { guideHtml, currentGuideKey } from './guide.js';
 
 export const PHASES = {
   menstrual: {
@@ -211,7 +212,8 @@ export function todayView(app) {
         <h2 class="card-title">Today's log</h2>${entrySummary(entry, st.settings.tempUnit)}</section>` : ''}
     ${upcoming(a)}
     ${c ? `<section class="card"><h2 class="card-title">${esc(c.onPeriod ? PHASES.menstrual.label : PHASES[c.phase].label)}</h2>
-      <p class="muted">${esc(PHASES[c.onPeriod ? 'menstrual' : c.phase].about)}</p></section>` : ''}
+      <p class="muted">${esc(PHASES[c.onPeriod ? 'menstrual' : c.phase].about)}</p>
+      <button class="btn ghost small link-btn" data-action="open-guide" data-phase="${currentGuideKey(a)}">Food & movement tips ${icon('right')}</button></section>` : ''}
     ${confidenceNote(a, st.profile)}
   `;
 }
@@ -411,6 +413,12 @@ export function insightsView(app) {
       ${statBox('Cycle range', s.shortest != null ? `${s.shortest}–${s.longest}` : null, 'days')}
       ${statBox('Cycles logged', s.cyclesLogged)}
     </div>
+    <section class="card guide" id="guide">
+      <h2 class="card-title">Your cycle phases</h2>
+      <p class="hint">Day ranges are based on ${a.cycleSource === 'history' ? 'your logged cycles' : 'your typical cycle length'}. Tap a phase to learn more.</p>
+      ${guideHtml(a)}
+      <p class="hint">General guidance only. Everyone is different, so let how you feel be your guide.</p>
+    </section>
     <section class="card">
       <h2 class="card-title">Prediction confidence</h2>
       <p>${esc(conf)}</p>

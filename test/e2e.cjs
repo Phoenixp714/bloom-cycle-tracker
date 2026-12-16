@@ -104,6 +104,15 @@ function isoAdd(iso, n) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d
   await tap(owner, '[data-view="insights"]');
   await owner.waitForSelector('.stats');
   await shot(owner, '08-insights');
+  assert.equal(await owner.locator('details.phase').count(), 4, 'four phases in the guide');
+  assert.equal(await owner.locator('details.phase[open]').getAttribute('id'), 'phase-follicular', 'current phase open');
+  await owner.locator('#phase-menstrual summary').click();
+  await owner.locator('#phase-menstrual').scrollIntoViewIfNeeded();
+  await shot(owner, '08b-guide');
+  await tap(owner, '[data-view="today"]');
+  await tap(owner, '[data-action="open-guide"]');
+  await owner.waitForSelector('#phase-follicular[open]');
+  await shot(owner, '08c-guide-from-today');
   const avg = await owner.textContent('.stat .stat-value');
   assert.match(avg, /32/, 'average cycle of 33 and 31 is 32');
 
