@@ -9,7 +9,7 @@ import {
   toast, openSheet, updateSheet, closeSheet, sheetIsOpen, confirmDialog, copyText, esc, icon,
 } from './ui.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 const LOCK_AFTER_MS = 60 * 1000;
 const PARTNER_REFRESH_MS = 5 * 60 * 1000;
 

@@ -3,6 +3,6 @@
 // security rules in firestore.rules.
 // Leave apiKey empty to run without sync.
 export const FIREBASE = {
-  apiKey: '',
-  projectId: '',
+  apiKey: 'AIzaSyD-4LhVz5ozYYcVb1Yoo5WForDhVeuVUVU',
+  projectId: 'bloom-cycle-8bfb2',
 };
