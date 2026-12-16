@@ -176,7 +176,6 @@ function entrySummary(e, unit) {
   if (e.symptoms) bits.push(chipsList(e.symptoms));
   if (e.discharge) bits.push(`<span class="chip small static">Discharge: ${esc(e.discharge)}</span>`);
   if (e.sex) bits.push(`<span class="chip small static">Sex: ${esc(e.sex)}</span>`);
-  if (e.temp) bits.push(`<span class="chip small static">${esc(e.temp)}°${unit || ''}</span>`);
   let html = bits.length ? `<div class="chips">${bits.join('')}</div>` : '';
   if (e.note) html += `<p class="entry-note">${esc(e.note)}</p>`;
   return html;
@@ -217,7 +216,6 @@ function checkIn(app, a, today) {
   const extras = [];
   if (e.sex) extras.push('sex');
   if (e.discharge) extras.push('discharge');
-  if (e.temp) extras.push('temperature');
   if (e.note) extras.push('a note');
   return `
     <section class="card checkin">
@@ -374,12 +372,6 @@ export function dayEditor(app, date) {
       ${chipGroup('sex', SEX, e.sex, false)}
       <h3>Discharge</h3>
       ${chipGroup('discharge', DISCHARGE, e.discharge, false)}
-      <h3>Basal temperature</h3>
-      <label class="temp-field">
-        <input type="number" inputmode="decimal" step="0.01" min="${st.settings.tempUnit === 'F' ? 90 : 33}" max="${st.settings.tempUnit === 'F' ? 105 : 41}"
-          placeholder="${st.settings.tempUnit === 'F' ? '97.8' : '36.6'}" value="${e.temp ?? ''}" data-input="temp" aria-label="Basal temperature">
-        <span>°${st.settings.tempUnit}</span>
-      </label>
       <h3>Notes</h3>
       <textarea rows="3" maxlength="2000" placeholder="Anything else about today…" data-input="note" aria-label="Notes">${esc(e.note || '')}</textarea>
       <div class="sheet-foot">
@@ -575,7 +567,7 @@ export function settingsView(app) {
       ${toggle('share', 'symptoms', st.share.symptoms, 'Symptoms')}
       ${toggle('share', 'notes', st.share.notes, 'Notes')}
       ${toggle('share', 'sex', st.share.sex, 'Sex')}
-      ${toggle('share', 'body', st.share.body, 'Temperature & discharge')}
+      ${toggle('share', 'body', st.share.body, 'Discharge')}
       <div class="btn-row">
         <button class="btn ghost" data-action="reset-partner">Reset partner code</button>
         <button class="btn ghost danger-text" data-action="disable-sharing">Stop sharing</button>
@@ -603,11 +595,6 @@ export function settingsView(app) {
       <div class="setting-row"><span>Typical cycle length</span>${stepper('cycleLength', st.settings.cycleLength, 15, 90, 'days')}</div>
       <div class="setting-row"><span>Typical period length</span>${stepper('periodLength', st.settings.periodLength, 1, 15, 'days')}</div>
       <div class="setting-row"><span>Luteal phase <small class="muted">(ovulation to period)</small></span>${stepper('lutealLength', st.settings.lutealLength, 8, 18, 'days')}</div>
-      <div class="setting-row"><span>Temperature unit</span>
-        <div class="seg-control">
-          <button class="${st.settings.tempUnit === 'F' ? 'on' : ''}" data-action="temp-unit" data-value="F">°F</button>
-          <button class="${st.settings.tempUnit === 'C' ? 'on' : ''}" data-action="temp-unit" data-value="C">°C</button>
-        </div></div>
     </section>
 
     <section class="card">

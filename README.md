@@ -8,7 +8,7 @@ read-only partner view.
   is opt-in. Data is encrypted on the phone (AES-256-GCM) before it's uploaded,
   so the server only ever stores scrambled data.
 - **She controls sharing.** She chooses whether moods, symptoms, notes, sex and
-  temperature/discharge are shared. Periods and predictions are always shared
+  discharge are shared. Periods and predictions are always shared
   once sharing is on. She can reset the partner code or turn sharing off at any time.
 - **Works offline**, installs to the Home Screen, and has no account, ads or tracking.
 - **Backups:** a recovery code (when sharing is on) and backup files.

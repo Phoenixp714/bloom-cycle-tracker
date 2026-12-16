@@ -380,8 +380,6 @@ textarea { resize: vertical; }
   position: sticky; bottom: calc(-18px - var(--safe-b)); background: var(--bg); padding: 10px 0 calc(10px + var(--safe-b));
 }
 .sheet-foot .btn.primary { min-width: 120px; }
-.temp-field { display: flex; align-items: center; gap: 10px; max-width: 220px; }
-.temp-field span { font-weight: 600; color: var(--muted); }
 .qr { background: #fff; border-radius: 18px; padding: 12px; width: min(68vw, 260px); margin: 6px auto 12px; }
 .qr svg { display: block; width: 100%; height: auto; }
 .code-box { margin: 16px 0 8px; text-align: left; }

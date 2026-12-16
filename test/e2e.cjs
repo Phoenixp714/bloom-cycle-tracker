@@ -75,8 +75,8 @@ function isoAdd(iso, n) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d
   await tap(owner, '.sheet [data-field="moods"][data-value="happy"]');
   await tap(owner, '.sheet [data-field="symptoms"][data-value="bloating"]');
   await owner.fill('.sheet [data-input="note"]', 'Felt good, went for a run');
-  await owner.fill('.sheet [data-input="temp"]', '97.9');
-  await owner.locator('.sheet [data-input="temp"]').blur();
+  await owner.locator('.sheet [data-input="note"]').blur();
+  assert.equal(await owner.locator('.sheet [data-input="temp"]').count(), 0, 'no temperature field');
   await owner.waitForTimeout(500);
   await shot(owner, '04-day-editor');
   await tap(owner, '.sheet [data-action="close-sheet"]');
@@ -84,7 +84,6 @@ function isoAdd(iso, n) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d
   const saved = await owner.evaluate((t) => window.__bloom.state.days[t], today);
   assert.deepEqual(saved.moods, ['happy']);
   assert.equal(saved.note, 'Felt good, went for a run');
-  assert.equal(saved.temp, 97.9);
   await shot(owner, '05-today-logged');
 
   // Quick check-in on the Today screen.
@@ -165,7 +164,7 @@ function isoAdd(iso, n) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d
   await tap(partner, `#cal-grid [data-date="${today}"]`);
   await partner.waitForSelector('.sheet');
   const sheetText = await partner.textContent('.sheet');
-  assert.ok(!sheetText.includes('97.9') && !sheetText.includes('run'), 'temperature and notes hidden');
+  assert.ok(!sheetText.includes('run'), 'notes hidden');
   await shot(partner, '13-partner-day');
   await tap(partner, '.sheet [data-action="close-sheet"]');
 

@@ -217,7 +217,7 @@ export function dayInfo(a, date, days) {
     info.hasLog = !!(
       (entry.symptoms && entry.symptoms.length) ||
       (entry.moods && entry.moods.length) ||
-      entry.note || entry.sex || entry.temp || entry.discharge
+      entry.note || entry.sex || entry.discharge
     );
   }
   if (!info.period && date >= a.today) {

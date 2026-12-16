@@ -9,7 +9,7 @@ import {
   toast, openSheet, updateSheet, closeSheet, sheetIsOpen, confirmDialog, copyText, esc, icon,
 } from './ui.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const LOCK_AFTER_MS = 60 * 1000;
 const PARTNER_REFRESH_MS = 5 * 60 * 1000;
 
@@ -252,9 +252,6 @@ document.addEventListener('click', async (ev) => {
       app.change((st) => { st.settings[field] = Math.min(hi, Math.max(lo, st.settings[field] + delta)); });
       return render();
     }
-    case 'temp-unit':
-      app.change((st) => { st.settings.tempUnit = el.dataset.value; });
-      return render();
     case 'onboard':
       captureOnboardInputs();
       app.onboard.step = el.dataset.step;
@@ -339,7 +336,7 @@ document.addEventListener('input', (ev) => {
     const value = t.value;
     clearTimeout(inputTimer);
     inputTimer = setTimeout(() => {
-      editDay(date, (e) => { e[field] = field === 'temp' ? (value === '' ? undefined : Number(value)) : value; });
+      editDay(date, (e) => { e[field] = value; });
     }, 400);
   }
   if (t.dataset.ob) captureOnboardInputs();
@@ -355,7 +352,7 @@ document.addEventListener('change', (ev) => {
     // Flush right away when the field loses focus.
     clearTimeout(inputTimer);
     const field = t.dataset.input;
-    editDay(app.sheetDate, (e) => { e[field] = field === 'temp' ? (t.value === '' ? undefined : Number(t.value)) : t.value; });
+    editDay(app.sheetDate, (e) => { e[field] = t.value; });
   }
   if (t.dataset.toggle === 'share') {
     app.change((st) => { st.share[t.dataset.key] = t.checked; });

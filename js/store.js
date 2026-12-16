@@ -50,10 +50,6 @@ export function cleanEntry(e) {
   if (moods.length) out.moods = moods;
   if (DISCHARGE.includes(e.discharge)) out.discharge = e.discharge;
   if (SEX.includes(e.sex)) out.sex = e.sex;
-  const t = Number(e.temp);
-  if (e.temp !== undefined && e.temp !== null && e.temp !== '' && Number.isFinite(t) && t > 30 && t < 110) {
-    out.temp = Math.round(t * 100) / 100;
-  }
   if (typeof e.note === 'string' && e.note.trim()) out.note = e.note.slice(0, 2000);
   return Object.keys(out).length ? out : null;
 }
@@ -149,7 +145,6 @@ export function partnerView(state) {
     if (sh.notes && e.note) o.note = e.note;
     if (sh.sex && e.sex) o.sex = e.sex;
     if (sh.body && e.discharge) o.discharge = e.discharge;
-    if (sh.body && e.temp) o.temp = e.temp;
     if (Object.keys(o).length) days[date] = o;
   }
   return {
