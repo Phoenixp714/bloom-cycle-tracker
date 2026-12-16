@@ -1,0 +1,22 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Each person's encrypted data lives under spaces/{their user id}/blobs.
+    // Document ids are long random values, and the contents are encrypted
+    // on the phone, so reading a document is useless without the key.
+    match /spaces/{uid}/blobs/{docId} {
+      allow get: if request.auth != null;
+      allow list: if false;
+      allow delete: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null
+        && request.auth.uid == uid
+        && docId.size() >= 20
+        && request.resource.data.keys().hasOnly(['v', 'iv', 'ct', 'updated'])
+        && request.resource.data.ct is string
+        && request.resource.data.ct.size() < 1000000;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

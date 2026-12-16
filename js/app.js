@@ -1,0 +1,832 @@
+// App controller: state, navigation and event handling.
+
+import { load, save, wipe, normalize, cleanEntry, exportable, defaultState } from './store.js';
+import { todayISO, addDays, parts } from './dates.js';
+import { hashPin } from './crypto.js';
+import * as sync from './sync.js';
+import * as V from './views.js';
+import {
+  toast, openSheet, updateSheet, closeSheet, sheetIsOpen, confirmDialog, copyText, esc, icon,
+} from './ui.js';
+
+const VERSION = '1.0.0';
+const LOCK_AFTER_MS = 60 * 1000;
+const PARTNER_REFRESH_MS = 5 * 60 * 1000;
+
+const root = document.getElementById('app');
+
+const app = {
+  version: VERSION,
+  state: load(),
+  view: 'today',
+  calMonth: null,
+  locked: false,
+  pin: null, // PIN pad state: { mode: 'unlock'|'set'|'confirm', entered, first, error }
+  busy: false,
+  refreshing: false,
+  sheetDate: null,
+  onboard: { step: 'welcome', name: '', lastStart: '', periodLength: 5, cycleLength: 28, offBirthControl: false, code: '', recovery: '' },
+
+  today() {
+    return todayISO();
+  },
+
+  // Days/settings to show: her own, or the partner's shared copy.
+  data() {
+    if (this.state.role === 'partner') {
+      const d = this.state.partner && this.state.partner.data;
+      return { days: (d && d.days) || {}, settings: (d && d.settings) || {} };
+    }
+    return { days: this.state.days, settings: this.state.settings };
+  },
+
+  partnerName() {
+    const d = this.state.partner && this.state.partner.data;
+    return (d && d.name) || 'Your partner';
+  },
+
+  persist({ silent = false } = {}) {
+    const ok = save(this.state);
+    if (!ok && !silent) toast('Could not save on this phone. Storage may be full.', 5000);
+    return ok;
+  },
+
+  // Applies a change to her data, saves it and syncs it.
+  change(fn) {
+    fn(this.state);
+    this.state.updatedAt = new Date().toISOString();
+    if (this.state.sync) this.state.sync.dirty = true;
+    this.persist();
+    if (this.state.sync) sync.schedulePush(this);
+  },
+
+  emit(ev) {
+    if (ev === 'sync') {
+      const s = this.state.sync;
+      if (s && s.error) {
+        // Retry later; sooner when the connection comes back.
+        sync.schedulePush(this, s.error === 'network' ? 30000 : 120000);
+      }
+      if (!sheetIsOpen() && (this.view === 'settings' || this.view === 'today')) render();
+    }
+  },
+};
+window.__bloom = app; // handy for debugging
+
+// ---------- Rendering ----------
+
+function render() {
+  const st = app.state;
+  document.body.dataset.role = st.role || 'none';
+  if (app.locked || app.pin) {
+    const p = app.pin || { mode: 'unlock', entered: '', error: '' };
+    const title = p.mode === 'unlock' ? 'Enter PIN' : p.mode === 'set' ? 'Choose a 4-digit PIN' : 'Enter it again';
+    const sub = p.mode === 'unlock' ? '' : p.mode === 'set' ? "Don't forget it: it can't be recovered." : '';
+    root.innerHTML = `<div class="screen-center">${V.pinPad(title, sub, p.entered.length, p.error)}
+      ${p.mode === 'unlock' ? '<button class="btn ghost small" data-action="forgot-pin">Forgot PIN?</button>'
+        : '<button class="btn ghost small" data-action="cancel-pin">Cancel</button>'}</div>`;
+    return;
+  }
+  if (!st.role) {
+    root.innerHTML = V.onboardingView(app);
+    return;
+  }
+  if (!app.calMonth) {
+    const t = parts(app.today());
+    app.calMonth = { y: t.y, m: t.m };
+  }
+  const partner = st.role === 'partner';
+  let html;
+  if (partner) {
+    if (app.view === 'calendar') html = V.calendarView(app, { readOnly: true });
+    else if (app.view === 'settings') html = V.partnerSettingsView(app);
+    else html = V.partnerTodayView(app);
+  } else if (app.view === 'calendar') html = V.calendarView(app);
+  else if (app.view === 'insights') html = V.insightsView(app);
+  else if (app.view === 'settings') html = V.settingsView(app);
+  else html = V.todayView(app);
+
+  const tabs = partner
+    ? [['today', 'Today'], ['calendar', 'Calendar'], ['settings', 'Settings']]
+    : [['today', 'Today'], ['calendar', 'Calendar'], ['insights', 'Insights'], ['settings', 'Settings']];
+  root.innerHTML = `
+    <main class="view view-${app.view}">${html}</main>
+    <nav class="tabs" aria-label="Main">
+      ${tabs.map(([v, label]) => `<button class="tab ${app.view === v ? 'on' : ''}" data-action="go" data-view="${v}" ${app.view === v ? 'aria-current="page"' : ''}>
+        ${icon(v)}<span>${label}</span></button>`).join('')}
+    </nav>`;
+}
+
+function go(view) {
+  if (app.view !== view) {
+    app.view = view;
+    render();
+    window.scrollTo(0, 0);
+  } else {
+    render();
+  }
+}
+
+// ---------- Day editor ----------
+
+function openDay(date) {
+  app.sheetDate = date;
+  const html = app.state.role === 'partner' ? V.dayInfoSheet(app, date, true) : V.dayEditor(app, date);
+  if (sheetIsOpen()) updateSheet(html);
+  else openSheet(html, { onClose: () => { app.sheetDate = null; render(); } });
+}
+
+function refreshDaySheet() {
+  if (app.sheetDate) updateSheet(V.dayEditor(app, app.sheetDate));
+}
+
+function editDay(date, fn) {
+  app.change((st) => {
+    const e = { ...(st.days[date] || {}) };
+    fn(e);
+    const clean = cleanEntry(e);
+    if (clean) st.days[date] = clean;
+    else delete st.days[date];
+  });
+}
+
+// ---------- Event handling ----------
+
+document.addEventListener('click', async (ev) => {
+  const pinBtn = ev.target.closest('[data-pin]');
+  if (pinBtn) return onPinKey(pinBtn.dataset.pin);
+
+  const el = ev.target.closest('[data-action]');
+  if (!el || el.disabled) return;
+  const { action } = el.dataset;
+  const today = app.today();
+
+  switch (action) {
+    case 'go':
+      closeSheet();
+      return go(el.dataset.view);
+    case 'open-day':
+      return openDay(el.dataset.date);
+    case 'sheet-day':
+      if (el.dataset.date <= today) openDay(el.dataset.date);
+      return;
+    case 'close-sheet':
+      return closeSheet();
+    case 'period-start': {
+      editDay(today, (e) => { if (!e.flow || e.flow === 'spotting') e.flow = 'medium'; });
+      render();
+      toast('Period logged for today');
+      return openDay(today);
+    }
+    case 'pick': {
+      const { field, value } = el.dataset;
+      editDay(app.sheetDate, (e) => { e[field] = e[field] === value ? undefined : value; });
+      return refreshDaySheet();
+    }
+    case 'toggle': {
+      const { field, value } = el.dataset;
+      editDay(app.sheetDate, (e) => {
+        const list = new Set(e[field] || []);
+        if (list.has(value)) list.delete(value); else list.add(value);
+        e[field] = [...list];
+      });
+      return refreshDaySheet();
+    }
+    case 'clear-day': {
+      const date = app.sheetDate;
+      const ok = await confirmDialog({ title: 'Clear this day?', body: 'Everything logged for this day will be removed.', ok: 'Clear', danger: true });
+      if (!ok) return;
+      editDay(date, (e) => { for (const k of Object.keys(e)) delete e[k]; });
+      return refreshDaySheet();
+    }
+    case 'cal-prev':
+    case 'cal-next': {
+      let { y, m } = app.calMonth;
+      m += action === 'cal-next' ? 1 : -1;
+      if (m < 1) { m = 12; y -= 1; }
+      if (m > 12) { m = 1; y += 1; }
+      app.calMonth = { y, m };
+      return render();
+    }
+    case 'cal-today': {
+      const t = parts(today);
+      app.calMonth = { y: t.y, m: t.m };
+      return render();
+    }
+    case 'step': {
+      const field = el.dataset.field;
+      const delta = Number(el.dataset.delta);
+      const limits = { cycleLength: [15, 90], periodLength: [1, 15], lutealLength: [8, 18] };
+      if (field.startsWith('ob-')) {
+        const k = field.slice(3);
+        const [lo, hi] = limits[k];
+        app.onboard[k] = Math.min(hi, Math.max(lo, app.onboard[k] + delta));
+        return render();
+      }
+      const [lo, hi] = limits[field];
+      app.change((st) => { st.settings[field] = Math.min(hi, Math.max(lo, st.settings[field] + delta)); });
+      return render();
+    }
+    case 'temp-unit':
+      app.change((st) => { st.settings.tempUnit = el.dataset.value; });
+      return render();
+    case 'onboard':
+      captureOnboardInputs();
+      app.onboard.step = el.dataset.step;
+      render();
+      window.scrollTo(0, 0);
+      return;
+    case 'onboard-finish':
+      return finishOnboarding();
+    case 'pair':
+      return doPair();
+    case 'restore':
+      return doRestore();
+    case 'enable-sharing':
+      return enableSharing();
+    case 'show-pairing':
+      return showPairing();
+    case 'copy-pairing': {
+      const ok = await copyText(el.dataset.text);
+      toast(ok ? 'Copied' : 'Could not copy. Press and hold the code to copy it.');
+      return;
+    }
+    case 'share-pairing':
+      return sharePairing(el.dataset.text);
+    case 'reset-partner':
+      return resetPartner();
+    case 'disable-sharing':
+      return disableSharing();
+    case 'show-recovery':
+      return showRecovery();
+    case 'export':
+      return exportBackup();
+    case 'import':
+      return document.getElementById('import-file').click();
+    case 'set-pin':
+      app.pin = { mode: 'set', entered: '', first: '', error: '' };
+      return render();
+    case 'cancel-pin':
+      app.pin = null;
+      return render();
+    case 'remove-pin': {
+      const ok = await confirmDialog({ title: 'Remove PIN?', body: 'The app will open without a PIN.', ok: 'Remove' });
+      if (!ok) return;
+      app.state.lock = null;
+      app.persist();
+      toast('PIN removed');
+      return render();
+    }
+    case 'forgot-pin':
+      return forgotPin();
+    case 'wipe':
+      return wipeAll();
+    case 'partner-refresh':
+      return refreshPartner(true);
+    case 'partner-recode':
+      return partnerRecode();
+    case 'unpair':
+      return unpair();
+    default:
+  }
+});
+
+// Keyboard access for card-like buttons.
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && sheetIsOpen()) closeSheet();
+  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('[role="button"][data-action]')) {
+    ev.preventDefault();
+    ev.target.click();
+  }
+  if (app.locked || app.pin) {
+    if (/^\d$/.test(ev.key)) onPinKey(ev.key);
+    if (ev.key === 'Backspace') onPinKey('del');
+  }
+});
+
+// Text inputs in the day editor save without re-rendering (keeps focus).
+let inputTimer = null;
+document.addEventListener('input', (ev) => {
+  const t = ev.target;
+  if (t.dataset.input && app.sheetDate) {
+    const field = t.dataset.input;
+    const date = app.sheetDate;
+    const value = t.value;
+    clearTimeout(inputTimer);
+    inputTimer = setTimeout(() => {
+      editDay(date, (e) => { e[field] = field === 'temp' ? (value === '' ? undefined : Number(value)) : value; });
+    }, 400);
+  }
+  if (t.dataset.ob) captureOnboardInputs();
+  if (t.dataset.setting === 'name') {
+    clearTimeout(inputTimer);
+    inputTimer = setTimeout(() => app.change((st) => { st.profile.name = t.value.trim().slice(0, 40); }), 400);
+  }
+});
+
+document.addEventListener('change', (ev) => {
+  const t = ev.target;
+  if (t.dataset.input && app.sheetDate) {
+    // Flush right away when the field loses focus.
+    clearTimeout(inputTimer);
+    const field = t.dataset.input;
+    editDay(app.sheetDate, (e) => { e[field] = field === 'temp' ? (t.value === '' ? undefined : Number(t.value)) : t.value; });
+  }
+  if (t.dataset.toggle === 'share') {
+    app.change((st) => { st.share[t.dataset.key] = t.checked; });
+    toast(t.checked ? 'Now shared with your partner' : 'No longer shared');
+  }
+  if (t.dataset.toggle === 'profile') {
+    app.change((st) => { st.profile[t.dataset.key] = t.checked; });
+  }
+  if (t.dataset.ob) captureOnboardInputs();
+  if (t.id === 'import-file' && t.files && t.files[0]) importBackup(t.files[0]);
+});
+
+function captureOnboardInputs() {
+  for (const el of document.querySelectorAll('[data-ob]')) {
+    const k = el.dataset.ob;
+    app.onboard[k] = el.type === 'checkbox' ? el.checked : el.value;
+  }
+}
+
+// ---------- Onboarding ----------
+
+function finishOnboarding() {
+  captureOnboardInputs();
+  const o = app.onboard;
+  const today = app.today();
+  app.state = normalize({
+    ...defaultState(),
+    role: 'owner',
+    profile: { name: o.name.trim(), offBirthControl: !!o.offBirthControl },
+    settings: { cycleLength: o.cycleLength, periodLength: o.periodLength, lutealLength: 14, tempUnit: 'F' },
+  });
+  if (o.lastStart && o.lastStart <= today) {
+    for (let i = 0; i < o.periodLength; i++) {
+      const d = addDays(o.lastStart, i);
+      if (d > today) break;
+      app.state.days[d] = { flow: 'medium' };
+    }
+  }
+  app.state.updatedAt = new Date().toISOString();
+  app.persist();
+  app.view = 'today';
+  render();
+  window.scrollTo(0, 0);
+  if (o.lastStart) toast('Period days added. You can adjust them on the calendar.', 4000);
+}
+
+async function doPair() {
+  captureOnboardInputs();
+  const code = app.onboard.code.trim();
+  if (!sync.parsePairingCode(code)) {
+    toast("That doesn't look like a partner code. Copy the whole code and try again.", 4500);
+    return;
+  }
+  if (!sync.isConfigured()) {
+    toast('Sharing is not set up in this copy of the app.', 4000);
+    return;
+  }
+  app.busy = true;
+  render();
+  try {
+    const partner = await sync.pairWith(code);
+    app.state = normalize({ ...defaultState(), role: 'partner', partner });
+    app.state.partner = partner;
+    app.persist();
+    app.view = 'today';
+    history.replaceState(null, '', location.pathname);
+    toast(`Connected to ${app.partnerName()}'s cycle`);
+  } catch (err) {
+    toast(syncErrorText(err), 5000);
+  } finally {
+    app.busy = false;
+    render();
+  }
+}
+
+async function doRestore() {
+  captureOnboardInputs();
+  app.busy = true;
+  render();
+  try {
+    const restored = await sync.restoreFromRecovery(app.onboard.recovery);
+    app.state = restored;
+    app.persist();
+    app.view = 'today';
+    toast('Your data is restored');
+    sync.pushNow(app).catch(() => {});
+  } catch (err) {
+    toast(syncErrorText(err), 5000);
+  } finally {
+    app.busy = false;
+    render();
+  }
+}
+
+function syncErrorText(err) {
+  switch (err && err.code) {
+    case 'network': return 'No internet connection. Try again when you\'re online.';
+    case 'badcode': return err.message;
+    case 'revoked': return 'That code no longer works. Ask for a new one.';
+    case 'notfound': return 'Nothing was found for that code.';
+    case 'auth': return 'That code has expired or is not valid.';
+    case 'config': return 'Sharing is not set up in this copy of the app.';
+    default: return 'Something went wrong. Please try again.';
+  }
+}
+
+// ---------- Sharing (owner) ----------
+
+async function enableSharing() {
+  const ok = await confirmDialog({
+    title: 'Share with your partner?',
+    body: 'Your data will be encrypted on this phone and backed up online. Only phones with your partner code (or your recovery code) can unlock it. You can choose what your partner sees, and turn sharing off at any time.',
+    ok: 'Turn on sharing',
+  });
+  if (!ok) return;
+  app.busy = true;
+  try {
+    await sync.enableSharing(app);
+    render();
+    showPairing();
+  } catch (err) {
+    if (app.state.sync && !app.state.sync.lastSyncedAt) {
+      // Keep the set-up; it will finish uploading when back online.
+      render();
+      toast(syncErrorText(err), 4500);
+      if (err.code === 'network' || err.code === 'server') return;
+    }
+    toast(syncErrorText(err), 4500);
+    render();
+  } finally {
+    app.busy = false;
+  }
+}
+
+function pairingLink(code) {
+  return `${location.origin}${location.pathname}#pair=${encodeURIComponent(code)}`;
+}
+
+function qrSvg(text) {
+  /* global qrcode */
+  const qr = qrcode(0, 'M');
+  qr.addData(text);
+  qr.make();
+  return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+}
+
+function showPairing() {
+  const s = app.state.sync;
+  if (!s) return;
+  const code = sync.pairingCode(s);
+  const link = pairingLink(code);
+  openSheet(`
+    <div class="sheet-head"><span></span><div class="sheet-title"><h2>Partner code</h2></div>
+      <button class="icon-btn" data-action="close-sheet" aria-label="Close">${icon('close')}</button></div>
+    <div class="sheet-body center">
+      <p class="muted">Have your partner scan this with their phone's camera, or send them the link.</p>
+      <div class="qr">${qrSvg(link)}</div>
+      <div class="btn-row center">
+        ${navigator.share ? `<button class="btn primary" data-action="share-pairing" data-text="${esc(link)}">${icon('share')} Send link</button>` : ''}
+        <button class="btn secondary" data-action="copy-pairing" data-text="${esc(link)}">Copy link</button>
+      </div>
+      <details class="code-box"><summary>Show code as text</summary><code>${esc(code)}</code>
+        <button class="btn ghost small" data-action="copy-pairing" data-text="${esc(code)}">Copy code</button></details>
+      <p class="hint">On iPhone, your partner should add Bloom to their Home Screen, open it, choose "I have a partner code" and paste the link.</p>
+      <p class="hint">Anyone with this code can see what you share. If it gets sent to the wrong person, use <b>Reset partner code</b>.</p>
+    </div>`);
+}
+
+async function sharePairing(link) {
+  try {
+    await navigator.share({ title: 'Bloom partner link', text: 'Open this to see my cycle in Bloom:', url: link });
+  } catch { /* cancelled */ }
+}
+
+async function resetPartner() {
+  const ok = await confirmDialog({
+    title: 'Reset partner code?',
+    body: 'The current code stops working right away. Your partner will need the new code to keep seeing your cycle.',
+    ok: 'Reset code',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await sync.resetPartnerAccess(app);
+    render();
+    showPairing();
+  } catch (err) {
+    toast(syncErrorText(err), 4500);
+  }
+}
+
+async function disableSharing() {
+  const ok = await confirmDialog({
+    title: 'Stop sharing?',
+    body: 'Your partner will lose access, and the encrypted online copy will be deleted. Everything stays on this phone. Your old recovery code will stop working.',
+    ok: 'Stop sharing',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await sync.disableSharing(app);
+    toast('Sharing turned off');
+  } catch (err) {
+    toast(syncErrorText(err), 4500);
+  }
+  render();
+}
+
+async function showRecovery() {
+  const ok = await confirmDialog({
+    title: 'Show recovery code?',
+    body: 'This code unlocks <b>all</b> of your data. Never send it to anyone, including your partner.',
+    ok: 'Show it',
+  });
+  if (!ok) return;
+  const code = sync.recoveryCode(app.state.sync);
+  openSheet(`
+    <div class="sheet-head"><span></span><div class="sheet-title"><h2>Recovery code</h2></div>
+      <button class="icon-btn" data-action="close-sheet" aria-label="Close">${icon('close')}</button></div>
+    <div class="sheet-body">
+      <p class="muted">Save this in a password manager or a private note. On a new phone, open Bloom and choose <b>Restore from recovery code</b>.</p>
+      <code class="code-block">${esc(code)}</code>
+      <div class="btn-row"><button class="btn primary" data-action="copy-pairing" data-text="${esc(code)}">Copy code</button></div>
+    </div>`);
+}
+
+// ---------- Backup files ----------
+
+async function exportBackup() {
+  const data = JSON.stringify(exportable(app.state), null, 1);
+  const name = `bloom-backup-${app.today()}.json`;
+  const file = new File([data], name, { type: 'application/json' });
+  if (navigator.canShare && navigator.canShare({ files: [file] }) && /iPhone|iPad|Android/i.test(navigator.userAgent)) {
+    try {
+      await navigator.share({ files: [file], title: 'Bloom backup' });
+      return;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  toast('Backup saved');
+}
+
+async function importBackup(file) {
+  let raw;
+  try {
+    raw = JSON.parse(await file.text());
+  } catch {
+    toast("That file isn't a Bloom backup.", 4000);
+    return;
+  }
+  if (!raw || raw.app !== 'bloom' || typeof raw.days !== 'object') {
+    toast("That file isn't a Bloom backup.", 4000);
+    return;
+  }
+  const incoming = normalize({ ...raw, role: 'owner' });
+  const n = Object.keys(incoming.days).length;
+  const had = app.state.role === 'owner' && Object.keys(app.state.days).length > 0;
+  const ok = await confirmDialog({
+    title: 'Restore this backup?',
+    body: `It has ${n} logged day${n === 1 ? '' : 's'}${raw.exportedAt ? ` and was saved on ${esc(new Date(raw.exportedAt).toLocaleDateString())}` : ''}.${had ? ' It will <b>replace</b> what is on this phone now.' : ''}`,
+    ok: 'Restore',
+    danger: had,
+  });
+  document.getElementById('import-file').value = '';
+  if (!ok) return;
+  const keep = app.state.role === 'owner' ? { sync: app.state.sync, lock: app.state.lock } : { sync: null, lock: app.state.lock };
+  app.state = { ...incoming, ...keep, role: 'owner', partner: null };
+  app.change(() => {});
+  app.view = 'today';
+  closeSheet();
+  render();
+  toast('Backup restored');
+}
+
+// ---------- PIN ----------
+
+async function onPinKey(k) {
+  const p = app.pin || (app.locked ? (app.pin = { mode: 'unlock', entered: '', error: '' }) : null);
+  if (!p || p.checking) return;
+  if (k === 'del') {
+    p.entered = p.entered.slice(0, -1);
+    p.error = '';
+    return render();
+  }
+  if (p.entered.length >= 4) return;
+  p.entered += k;
+  p.error = '';
+  render();
+  if (p.entered.length < 4) return;
+
+  if (p.mode === 'unlock') {
+    p.checking = true;
+    const { hash } = await hashPin(p.entered, app.state.lock.salt);
+    p.checking = false;
+    if (hash === app.state.lock.hash) {
+      app.locked = false;
+      app.pin = null;
+      render();
+      afterUnlock();
+    } else {
+      p.entered = '';
+      p.error = 'Wrong PIN. Try again.';
+      render();
+    }
+  } else if (p.mode === 'set') {
+    app.pin = { mode: 'confirm', entered: '', first: p.entered, error: '' };
+    setTimeout(render, 120);
+  } else if (p.mode === 'confirm') {
+    if (p.entered !== p.first) {
+      app.pin = { mode: 'set', entered: '', first: '', error: "PINs didn't match. Try again." };
+      return render();
+    }
+    p.checking = true;
+    app.state.lock = await hashPin(p.entered);
+    app.persist();
+    app.pin = null;
+    render();
+    toast('PIN set');
+  }
+}
+
+async function forgotPin() {
+  const ok = await confirmDialog({
+    title: 'Forgot your PIN?',
+    body: 'The PIN can\'t be recovered. You can reset the app, which <b>deletes all data on this phone</b>. If you turned on sharing, you can then bring everything back with your recovery code.',
+    ok: 'Delete & reset',
+    danger: true,
+  });
+  if (!ok) return;
+  const ok2 = await confirmDialog({ title: 'Are you sure?', body: 'This can\'t be undone.', ok: 'Delete everything', danger: true });
+  if (!ok2) return;
+  resetApp();
+}
+
+// ---------- Danger zone ----------
+
+async function wipeAll() {
+  const ok = await confirmDialog({
+    title: 'Delete all data?',
+    body: `Everything logged on this phone will be erased.${app.state.sync ? ' Partner sharing will also be turned off and the online copy deleted.' : ''} Consider saving a backup file first.`,
+    ok: 'Delete everything',
+    danger: true,
+  });
+  if (!ok) return;
+  if (app.state.sync) {
+    try { await sync.disableSharing(app); } catch { /* offline: still wipe locally */ }
+  }
+  resetApp();
+}
+
+function resetApp() {
+  wipe();
+  sync.forgetSession();
+  app.state = defaultState();
+  app.locked = false;
+  app.pin = null;
+  app.view = 'today';
+  app.onboard.step = 'welcome';
+  closeSheet();
+  render();
+}
+
+// ---------- Partner ----------
+
+async function refreshPartner(manual = false) {
+  const p = app.state.partner;
+  if (!p || app.refreshing) return;
+  app.refreshing = true;
+  if (manual) render();
+  try {
+    await sync.fetchPartnerData(p);
+    p.error = null;
+    if (manual) toast('Up to date');
+  } catch (err) {
+    p.error = err.code;
+    if (manual || err.code === 'revoked') toast(syncErrorText(err), 4500);
+  } finally {
+    app.refreshing = false;
+    app.persist({ silent: true });
+    if (!sheetIsOpen()) render();
+  }
+}
+
+async function partnerRecode() {
+  const ok = await confirmDialog({
+    title: 'Enter a new code?',
+    body: 'Use this if she reset her partner code.',
+    ok: 'Continue',
+  });
+  if (!ok) return;
+  app.state = defaultState();
+  app.state.lock = null;
+  app.persist();
+  app.onboard.step = 'pair';
+  app.onboard.code = '';
+  render();
+}
+
+async function unpair() {
+  const ok = await confirmDialog({
+    title: 'Disconnect this phone?',
+    body: "You'll stop seeing her cycle here. She can send you a new code later.",
+    ok: 'Disconnect',
+    danger: true,
+  });
+  if (!ok) return;
+  resetApp();
+}
+
+// ---------- Startup & lifecycle ----------
+
+function afterUnlock() {
+  if (app.state.role === 'partner') refreshPartner();
+  else if (app.state.sync && app.state.sync.dirty) sync.pushNow(app).catch(() => {});
+}
+
+function handlePairLink() {
+  const m = location.hash.match(/pair=([^&]+)/);
+  if (!m) return;
+  const code = decodeURIComponent(m[1]);
+  if (app.state.role === 'owner') {
+    toast('This phone is already tracking a cycle. Partner codes are for your partner\'s phone.', 5000);
+    history.replaceState(null, '', location.pathname);
+    return;
+  }
+  if (app.state.role === 'partner' && app.state.partner && sync.parsePairingCode(code)?.docId === app.state.partner.docId) {
+    history.replaceState(null, '', location.pathname);
+    return;
+  }
+  app.state.role = null;
+  app.onboard.step = 'pair';
+  app.onboard.code = code;
+}
+
+let hiddenAt = null;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    hiddenAt = Date.now();
+    if (app.state.sync && app.state.sync.dirty) sync.pushNow(app).catch(() => {});
+    return;
+  }
+  if (app.state.lock && hiddenAt && Date.now() - hiddenAt > LOCK_AFTER_MS) {
+    app.locked = true;
+    app.pin = { mode: 'unlock', entered: '', error: '' };
+    closeSheet();
+  }
+  hiddenAt = null;
+  if (!app.locked) {
+    if (app.state.role === 'partner') {
+      const p = app.state.partner;
+      if (!p.fetchedAt || Date.now() - new Date(p.fetchedAt).getTime() > 60000) refreshPartner();
+    }
+  }
+  if (!sheetIsOpen()) render();
+});
+
+window.addEventListener('online', () => {
+  if (app.state.sync && app.state.sync.dirty) sync.pushNow(app).catch(() => {});
+  if (app.state.role === 'partner') refreshPartner();
+});
+
+setInterval(() => {
+  if (!document.hidden && !app.locked && app.state.role === 'partner') refreshPartner();
+}, PARTNER_REFRESH_MS);
+
+function start() {
+  handlePairLink();
+  if (app.state.lock) {
+    app.locked = true;
+    app.pin = { mode: 'unlock', entered: '', error: '' };
+  }
+  render();
+  if (!app.locked) afterUnlock();
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol !== 'file:' && !window.__BLOOM_NO_SW__) {
+    navigator.serviceWorker.register('sw.js').then((reg) => {
+      reg.addEventListener('updatefound', () => {
+        const nw = reg.installing;
+        if (!nw) return;
+        nw.addEventListener('statechange', () => {
+          if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+            toast('A new version is ready. It will load next time you open Bloom.', 4000);
+          }
+        });
+      });
+    }).catch(() => {});
+  }
+}
+
+start();

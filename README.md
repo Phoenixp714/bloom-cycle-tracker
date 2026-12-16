@@ -1,0 +1,87 @@
+# Bloom: a private cycle tracker
+
+A small installable web app for tracking periods, symptoms and moods, with
+predictions for the next period and fertile window, plus an optional
+read-only partner view.
+
+- **Private by default.** Everything is stored on the phone. Partner sharing
+  is opt-in. Data is encrypted on the phone (AES-256-GCM) before it's uploaded,
+  so the server only ever stores scrambled data.
+- **She controls sharing.** She chooses whether moods, symptoms, notes, sex and
+  temperature/discharge are shared. Periods and predictions are always shared
+  once sharing is on. She can reset the partner code or turn sharing off at any time.
+- **Works offline**, installs to the Home Screen, and has no account, ads or tracking.
+- **Backups:** a recovery code (when sharing is on) and backup files.
+
+Predictions are estimates based on logged history. This app is not medical
+advice and must not be relied on to prevent pregnancy.
+
+## Install on a phone
+
+- **iPhone:** open the site in Safari, tap Share, then **Add to Home Screen**.
+  Open Bloom from the Home Screen icon. On iPhone, data saved in Safari stays
+  separate from the installed app.
+- **Android:** open the site in Chrome, tap the menu, then **Install app**
+  (or **Add to Home screen**).
+
+## Pairing a partner
+
+1. On her phone: **Settings → Share with partner**, then **Show partner code**.
+2. On the partner's phone: scan the QR code with the camera, or open the link.
+   On iPhone, first install Bloom to the Home Screen, open it, choose
+   **I have a partner code** and paste the link.
+
+## Setting up sync (one time, free)
+
+Sync uses a free Firebase project (Google). Only encrypted data is stored there.
+
+1. Go to <https://console.firebase.google.com>, click **Create a project**,
+   give it a name (for example `bloom-cycle`), and turn Google Analytics off.
+2. **Build → Authentication → Get started → Sign-in method → Anonymous →
+   Enable → Save.**
+3. **Build → Firestore Database → Create database.** Pick a location near you,
+   choose **production mode**, and create it.
+4. In Firestore, open the **Rules** tab, replace everything with the contents
+   of [`firestore.rules`](firestore.rules), and click **Publish**.
+5. Click the gear icon, then **Project settings → General → Your apps**.
+   Click the web icon (`</>`), register an app called `Bloom` (skip hosting),
+   and copy `apiKey` and `projectId` into [`config.js`](config.js).
+
+The Firebase web API key is not a secret: it only identifies the project.
+Access is limited by the security rules, and the data is encrypted.
+
+## Hosting
+
+The app is plain static files, so any static host works. This repository is
+set up for **GitHub Pages** (Settings → Pages → Deploy from branch → `main` / root).
+
+When releasing changes, bump `VERSION` in `sw.js` so installed apps pick up
+the new files.
+
+## Development
+
+```bash
+npm test                       # unit tests for the cycle predictions
+```
+
+End-to-end tests run against the local Firebase emulators:
+
+```bash
+npx firebase-tools emulators:start --only auth,firestore --project demo-bloom
+EMULATOR=1 node test/serve.mjs
+node test/e2e.cjs
+```
+
+The end-to-end tests need Playwright with Chromium.
+
+## How predictions work
+
+- Bleeding days (light, medium or heavy, but not spotting) are grouped into
+  periods. One missed day inside a period doesn't split it.
+- Cycle length is the median of the last 6 cycles. Cycles shorter than 15 days
+  or longer than 90 days are treated as unusual (often a missed log) and left out.
+- Until a full cycle is logged, the typical lengths from Settings are used.
+- Ovulation is estimated at the luteal phase length (14 days by default)
+  before the next period. The fertile window is the 5 days before ovulation
+  through the day after it.
+- Confidence depends on how many cycles were logged and how much they vary.
