@@ -813,7 +813,15 @@ function start() {
   }
   render();
   if (!app.locked) afterUnlock();
-  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  try {
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  } catch { /* not available (e.g. in a sandboxed preview) */ }
+  try {
+    registerServiceWorker();
+  } catch { /* not available (e.g. in a sandboxed preview) */ }
+}
+
+function registerServiceWorker() {
   if ('serviceWorker' in navigator && location.protocol !== 'file:' && !window.__BLOOM_NO_SW__) {
     navigator.serviceWorker.register('sw.js').then((reg) => {
       reg.addEventListener('updatefound', () => {
