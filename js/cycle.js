@@ -115,7 +115,11 @@ export function analyze(days, rawSettings, today) {
 
   // +/- days shown next to a predicted date.
   let uncertainty;
-  if (lengths.length >= 2) uncertainty = Math.max(1, Math.ceil(variation / 2));
+  if (lengths.length >= 2) {
+    // Based on the most recent cycles, so it tightens as cycles settle down.
+    const last4 = lengths.slice(-4);
+    uncertainty = Math.max(1, Math.ceil((Math.max(...last4) - Math.min(...last4)) / 2));
+  }
   else uncertainty = 3;
 
   const result = {

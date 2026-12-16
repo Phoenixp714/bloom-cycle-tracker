@@ -1,6 +1,6 @@
 // Offline support: the whole app is cached on the phone. Bump VERSION on
 // every release so phones pick up the new files.
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const CACHE = `bloom-${VERSION}`;
 const FILES = [
   './',
@@ -14,6 +14,7 @@ const FILES = [
   'js/dates.js',
   'js/firebase.js',
   'js/guide.js',
+  'js/patterns.js',
   'js/store.js',
   'js/sync.js',
   'js/ui.js',

@@ -87,6 +87,18 @@ function isoAdd(iso, n) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d
   assert.equal(saved.temp, 97.9);
   await shot(owner, '05-today-logged');
 
+  // Quick check-in on the Today screen.
+  await tap(owner, '.checkin [data-field="moods"][data-value="calm"]');
+  await tap(owner, '.checkin [data-field="symptoms"][data-value="cramps"]');
+  let quick = await owner.evaluate((t) => window.__bloom.state.days[t], today);
+  assert.deepEqual(quick.moods, ['happy', 'calm']);
+  assert.ok(quick.symptoms.includes('cramps'));
+  await tap(owner, '.checkin [data-field="moods"][data-value="calm"]');
+  quick = await owner.evaluate((t) => window.__bloom.state.days[t], today);
+  assert.deepEqual(quick.moods, ['happy']);
+  assert.ok((await owner.textContent('.checkin')).includes('Also logged today'));
+  await shot(owner, '05b-checkin');
+
   // Future day cannot be edited.
   await tap(owner, '[data-view="calendar"]');
   await owner.waitForSelector('#cal-grid');
@@ -146,6 +158,7 @@ function isoAdd(iso, n) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d
   assert.match(await partner.textContent('h1'), /Mia's cycle/);
   const pText = await partner.textContent('main');
   assert.ok(pText.includes('Happy') && pText.includes('Bloating'), 'moods and symptoms shared by default');
+  assert.ok(pText.includes('Ways to support her'), 'partner support tips');
   assert.ok(!pText.includes('went for a run'), 'notes are private by default');
   await shot(partner, '12-partner-today');
   await tap(partner, '[data-view="calendar"]');

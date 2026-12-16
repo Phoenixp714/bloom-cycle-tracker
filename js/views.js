@@ -10,6 +10,7 @@ import { FLOWS, SYMPTOMS, MOODS, DISCHARGE, SEX } from './store.js';
 import { esc, cap, icon, plural, timeAgo, isStandalone, isIOS } from './ui.js';
 import * as sync from './sync.js';
 import { guideHtml, currentGuideKey } from './guide.js';
+import { findPatterns } from './patterns.js';
 
 export const PHASES = {
   menstrual: {
@@ -183,21 +184,73 @@ function entrySummary(e, unit) {
 
 // ---------- Today (owner) ----------
 
+function listText(items) {
+  const xs = items.map((x) => esc(x));
+  if (xs.length <= 1) return xs.join('');
+  return `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
+}
+
+// Symptoms ordered by how often she logs them, so her usual ones come first.
+function symptomOrder(days) {
+  const counts = {};
+  for (const e of Object.values(days)) for (const sy of e.symptoms || []) counts[sy] = (counts[sy] || 0) + 1;
+  return [...SYMPTOMS].sort((x, y) => (counts[y] || 0) - (counts[x] || 0));
+}
+
+function quickChips(field, options, selected, multi, labels = {}) {
+  return options.map((o) => {
+    const on = multi ? (selected || []).includes(o) : selected === o;
+    return `<button class="chip ${on ? 'on' : ''}" aria-pressed="${on}" data-action="quick" data-field="${field}"
+      data-value="${esc(o)}" data-multi="${multi ? 1 : ''}">${esc(labels[o] || cap(o))}</button>`;
+  }).join('');
+}
+
+function checkIn(app, a, today) {
+  const st = app.state;
+  const c = a.current;
+  const e = st.days[today] || {};
+  const onPeriod = (c && c.onPeriod) || isPeriodFlow(e.flow) || e.flow === 'spotting';
+  const QUICK = 6;
+  const order = symptomOrder(st.days);
+  const shown = order.slice(0, QUICK);
+  for (const sy of e.symptoms || []) if (!shown.includes(sy)) shown.push(sy);
+  const extras = [];
+  if (e.sex) extras.push('sex');
+  if (e.discharge) extras.push('discharge');
+  if (e.temp) extras.push('temperature');
+  if (e.note) extras.push('a note');
+  return `
+    <section class="card checkin">
+      <div class="card-head">
+        <h2 class="card-title">How's today?</h2>
+        <button class="btn ghost small" data-action="open-day" data-date="${today}">All details ${icon('right')}</button>
+      </div>
+      ${onPeriod ? `<h3>Flow</h3><div class="chips">${quickChips('flow', FLOWS, e.flow, false, FLOW_LABEL)}</div>`
+        : '<button class="btn secondary block period-btn" data-action="period-start">My period started today</button>'}
+      <h3>Mood</h3>
+      <div class="chips">${quickChips('moods', MOODS, e.moods, true)}</div>
+      <h3>Symptoms</h3>
+      <div class="chips">${quickChips('symptoms', shown, e.symptoms, true)}
+        ${order.length > shown.length ? `<button class="chip chip-more" data-action="open-day" data-date="${today}">More…</button>` : ''}</div>
+      ${extras.length ? `<p class="hint">Also logged today: ${listText(extras)}.</p>` : ''}
+    </section>`;
+}
+
+function headsUp(a, pat) {
+  const c = a.current;
+  if (!c || c.onPeriod || c.late > 0 || c.daysUntilNext < 1 || c.daysUntilNext > 5 || !pat.preTags.length) return '';
+  return `<section class="card heads-up"><h2 class="card-title">Heads-up</h2>
+    <p>Your period is due ${esc(relDays(c.daysUntilNext))}. Around this time you often log:</p>
+    <div class="chips">${pat.preTags.slice(0, 4).map((t) => `<span class="chip small static">${esc(cap(t))}</span>`).join('')}</div></section>`;
+}
+
 export function todayView(app) {
   const st = app.state;
   const today = app.today();
   const a = analyze(st.days, st.settings, today);
   const c = a.current;
-  const entry = st.days[today];
+  const pat = findPatterns(a, st.days);
   const hi = st.profile.name ? `Hi, ${esc(st.profile.name)}` : 'Hi there';
-
-  let actions;
-  if (!c || (!c.onLoggedPeriod && !(entry && isPeriodFlow(entry.flow)))) {
-    actions = `<button class="btn primary" data-action="period-start">Period started</button>
-      <button class="btn secondary" data-action="open-day" data-date="${today}">Log today</button>`;
-  } else {
-    actions = `<button class="btn primary" data-action="open-day" data-date="${today}">${icon('today')} Log today</button>`;
-  }
 
   return `
     <header class="top">
@@ -205,11 +258,10 @@ export function todayView(app) {
       ${syncBadge(app)}
     </header>
     ${ring(a)}
-    <div class="actions">${actions}</div>
-    ${c && c.probablyOnPeriod ? '<p class="note">Still on your period? Log today\'s flow to keep things accurate.</p>' : ''}
+    ${c && c.probablyOnPeriod && !(st.days[today] && st.days[today].flow) ? '<p class="note">Still on your period? Tap today\'s flow below.</p>' : ''}
     ${lateNote(a, false)}
-    ${entry ? `<section class="card" data-action="open-day" data-date="${today}" role="button" tabindex="0">
-        <h2 class="card-title">Today's log</h2>${entrySummary(entry, st.settings.tempUnit)}</section>` : ''}
+    ${headsUp(a, pat)}
+    ${checkIn(app, a, today)}
     ${upcoming(a)}
     ${c ? `<section class="card"><h2 class="card-title">${esc(c.onPeriod ? PHASES.menstrual.label : PHASES[c.phase].label)}</h2>
       <p class="muted">${esc(PHASES[c.onPeriod ? 'menstrual' : c.phase].about)}</p>
@@ -369,6 +421,39 @@ export function dayInfoSheet(app, date, partner) {
 
 // ---------- Insights ----------
 
+function patternsCard(a, days) {
+  const pat = findPatterns(a, days);
+  let body;
+  if (pat.needMore) {
+    body = '<p class="muted">Patterns show up once you\'ve logged 2 full cycles. Keep tapping your moods and symptoms on the Today screen.</p>';
+  } else if (!pat.items.length) {
+    body = '<p class="muted">No clear patterns yet. The more days you log, the more this can spot.</p>';
+  } else {
+    const rows = [];
+    const chipsFor = (list) => `<div class="chips">${list.map((t) => `<span class="chip small static">${esc(cap(t.tag))} <b>${t.count}/${t.total}</b></span>`).join('')}</div>`;
+    for (const it of pat.items) {
+      if (it.kind === 'trend') {
+        rows.push(['dot-fertile', 'Your cycles are getting more regular.',
+          `Your last 3 cycles varied by ${plural(it.recentRange, 'day')}, compared with up to ${plural(it.allRange, 'day')} overall.`]);
+      } else if (it.kind === 'last') {
+        rows.push(['dot-fertile', `Your last cycle was ${plural(Math.abs(it.diff), 'day')} ${it.diff > 0 ? 'longer' : 'shorter'} than usual.`, `It lasted ${it.last} days.`]);
+      }
+    }
+    const pre = pat.items.filter((t) => t.kind === 'pre');
+    const per = pat.items.filter((t) => t.kind === 'period');
+    let html = rows.map(([dot, main, sub]) => `<div class="row pattern"><span class="dot ${dot}"></span><div><div>${esc(main)}</div><div class="row-sub">${esc(sub)}</div></div></div>`).join('');
+    if (pre.length) {
+      const lead = Math.max(...pre.map((t) => t.lead));
+      html += `<div class="row pattern"><span class="dot dot-pre"></span><div><div>In the ${lead === 1 ? 'day' : `${lead} days`} before your period, you often log:</div>${chipsFor(pre)}</div></div>`;
+    }
+    if (per.length) {
+      html += `<div class="row pattern"><span class="dot dot-period"></span><div><div>During your period, you often log:</div>${chipsFor(per)}</div></div>`;
+    }
+    body = html + '<p class="hint">Numbers show how many of your recent cycles had it.</p>';
+  }
+  return `<section class="card"><h2 class="card-title">Your patterns</h2>${body}</section>`;
+}
+
 export function insightsView(app) {
   const st = app.state;
   const today = app.today();
@@ -413,6 +498,7 @@ export function insightsView(app) {
       ${statBox('Cycle range', s.shortest != null ? `${s.shortest}–${s.longest}` : null, 'days')}
       ${statBox('Cycles logged', s.cyclesLogged)}
     </div>
+    ${patternsCard(a, st.days)}
     <section class="card guide" id="guide">
       <h2 class="card-title">Your cycle phases</h2>
       <p class="hint">Day ranges are based on ${a.cycleSource === 'history' ? 'your logged cycles' : 'your typical cycle length'}. Tap a phase to learn more.</p>
@@ -566,6 +652,51 @@ export function installHint() {
 
 // ---------- Partner ----------
 
+const SUPPORT = {
+  menstrual: [
+    'Offer a heating pad, a warm drink or her favorite snacks.',
+    'Take something off her plate, like cooking, dishes or errands.',
+    'Keep plans flexible if her energy is low.',
+  ],
+  follicular: [
+    'A great time to plan a date or try something new together.',
+    'She may enjoy being active together: a hike, a workout or a day out.',
+    'Back her plans and projects: motivation is often high now.',
+  ],
+  fertile: [
+    'Energy and mood are often high: plan something fun together.',
+    "These are the most fertile days. Keep that in mind if you're not trying for a baby.",
+    'She may be up for more social plans than usual.',
+  ],
+  ovulation: [
+    'Energy and mood are often high: plan something fun together.',
+    "This is the most fertile point of the cycle. Keep that in mind if you're not trying for a baby.",
+    'She may be up for more social plans than usual.',
+  ],
+  luteal: [
+    'Keep plans more relaxed toward the end of this phase.',
+    'Have some comfort food around: cravings are common before a period.',
+    "If she seems low or on edge, be patient and ask what would help rather than guessing.",
+  ],
+  late: [
+    'Her period may start any day. Having pads, tampons or painkillers at home can help.',
+    'Late periods are common, especially in the months after stopping birth control.',
+    'Ask how she\'s feeling and follow her lead.',
+  ],
+};
+
+function partnerHeadsUp(a) {
+  const c = a.current;
+  if (!c) return '';
+  if (c.onLoggedPeriod && c.cycleDay === 1) {
+    return '<section class="card heads-up"><h2 class="card-title">Her period started today</h2><p>The first days are often the hardest. A little extra care goes a long way.</p></section>';
+  }
+  if (!c.onPeriod && c.late === 0 && c.daysUntilNext >= 0 && c.daysUntilNext <= 2) {
+    return `<section class="card heads-up"><h2 class="card-title">Heads-up</h2><p>Her period is due ${esc(c.daysUntilNext === 0 ? 'today' : relDays(c.daysUntilNext))}. PMS can peak around now, so some patience and comfort can help.</p></section>`;
+  }
+  return '';
+}
+
 export function partnerTodayView(app) {
   const p = app.state.partner;
   const data = p.data;
@@ -590,9 +721,11 @@ export function partnerTodayView(app) {
     ${ring(a)}
     <p class="updated">${p.error === 'network' ? 'Offline · ' : ''}Updated ${esc(timeAgo(p.fetchedAt))}</p>
     ${lateNote(a, true)}
+    ${partnerHeadsUp(a)}
     ${feeling}
     ${upcoming(a)}
-    ${phaseKey ? `<section class="card"><h2 class="card-title">${esc(PHASES[phaseKey].label)}</h2><p class="muted">${esc(PHASES[phaseKey].partner)}</p></section>` : ''}
+    ${phaseKey ? `<section class="card"><h2 class="card-title">${esc(PHASES[phaseKey].label)}</h2><p class="muted">${esc(PHASES[phaseKey].partner)}</p>
+      <h3>Ways to support her</h3><ul class="support">${SUPPORT[phaseKey].map((t) => `<li>${esc(t)}</li>`).join('')}</ul></section>` : ''}
     ${confidenceNote(a, { offBirthControl: data.offBirthControl }, true)}
   `;
 }

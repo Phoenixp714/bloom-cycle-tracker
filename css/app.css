@@ -252,6 +252,23 @@ small { font-size: .82em; }
 .hist-period { position: absolute; left: 0; top: 0; bottom: 0; background: var(--period); border-radius: 6px; max-width: var(--w); }
 .hist-len { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 
+/* ---------- Today check-in ---------- */
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 2px; }
+.card-head .card-title { margin: 0; }
+.card-head .btn .icon { width: 16px; height: 16px; }
+.checkin h3 { margin: 16px 0 8px; }
+.checkin .chip { min-height: 38px; padding: 7px 13px; font-size: 14.5px; }
+.chip-more { color: var(--accent); border-style: dashed; }
+.period-btn { margin-top: 12px !important; }
+.heads-up { background: var(--warn-soft); border-color: transparent; }
+.heads-up p { margin: 0 0 10px; }
+.heads-up .chip.static { background: rgba(255,255,255,.6); }
+.pattern .chips { margin-top: 8px; }
+.dot-pre { background: #8b6fc6; }
+.pattern b { font-weight: 650; }
+.support { margin: 6px 0 0; padding-left: 18px; }
+.support li { margin: 5px 0; }
+
 /* ---------- Phase guide ---------- */
 .phase { border-top: 1px solid var(--line); }
 .phase summary {

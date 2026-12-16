@@ -9,7 +9,7 @@ import {
   toast, openSheet, updateSheet, closeSheet, sheetIsOpen, confirmDialog, copyText, esc, icon,
 } from './ui.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const LOCK_AFTER_MS = 60 * 1000;
 const PARTNER_REFRESH_MS = 5 * 60 * 1000;
 
@@ -186,8 +186,22 @@ document.addEventListener('click', async (ev) => {
     case 'period-start': {
       editDay(today, (e) => { if (!e.flow || e.flow === 'spotting') e.flow = 'medium'; });
       render();
-      toast('Period logged for today');
-      return openDay(today);
+      toast('Period logged. Adjust the flow if needed.');
+      return;
+    }
+    case 'quick': {
+      const { field, value, multi } = el.dataset;
+      editDay(today, (e) => {
+        if (multi) {
+          const list = new Set(e[field] || []);
+          if (list.has(value)) list.delete(value); else list.add(value);
+          e[field] = [...list];
+        } else {
+          e[field] = e[field] === value ? undefined : value;
+        }
+      });
+      if (navigator.vibrate) try { navigator.vibrate(8); } catch { /* ignore */ }
+      return render();
     }
     case 'pick': {
       const { field, value } = el.dataset;

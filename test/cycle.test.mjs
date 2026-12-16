@@ -190,3 +190,32 @@ test('phase guide day ranges cover the whole cycle without overlap', async () =>
   const a = analyze(logPeriod({}, '2027-01-01', 5), {}, '2027-01-03');
   assert.deepEqual(phaseRanges(a), { menstrual: [1, 5], follicular: [6, 9], ovulation: [10, 16], luteal: [17, 28] });
 });
+
+test('patterns: symptoms before and during periods, and trends', async () => {
+  const { findPatterns } = await import('../js/patterns.js');
+  const days = {};
+  let start = '2027-01-01';
+  const lens = [40, 36, 29, 28, 29];
+  const starts = [];
+  for (const l of lens) { starts.push(start); start = addDays(start, l); }
+  starts.push(start);
+  for (const s0 of starts) logPeriod(days, s0, 5);
+  for (let i = 1; i < starts.length; i++) {
+    // headaches 2 days before most periods, cramps on day 1
+    if (i !== 2) days[addDays(starts[i], -2)] = { symptoms: ['headache'], moods: ['irritable'] };
+    days[starts[i - 1]].symptoms = ['cramps'];
+  }
+  const a = analyze(days, {}, addDays(start, 3));
+  const p = findPatterns(a, days);
+  assert.equal(p.needMore, false);
+  assert.ok(p.preTags.includes('headache'));
+  assert.ok(p.preTags.includes('irritable'));
+  assert.ok(p.periodTags.includes('cramps'));
+  const head = p.items.find((x) => x.tag === 'headache');
+  assert.equal(head.lead, 2);
+  assert.equal(head.count, 4);
+  assert.ok(p.items.some((x) => x.kind === 'trend'), 'cycles became more regular');
+
+  const few = analyze(logPeriod({}, '2027-01-01', 5), {}, '2027-01-10');
+  assert.equal(findPatterns(few, {}).needMore, true);
+});
