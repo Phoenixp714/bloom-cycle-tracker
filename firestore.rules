@@ -15,6 +15,25 @@ service cloud.firestore {
         && request.resource.data.ct is string
         && request.resource.data.ct.size() < 1000000;
     }
+    // Short recovery codes: each code points to one small encrypted record
+    // (found and unlocked only with the code). Only its creator can change it.
+    match /recovery/{id} {
+      allow get: if request.auth != null;
+      allow list: if false;
+      allow create: if request.auth != null
+        && id.size() >= 40
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.keys().hasOnly(['v', 'iv', 'ct', 'updated', 'owner'])
+        && request.resource.data.ct is string
+        && request.resource.data.ct.size() < 10000;
+      allow update: if request.auth != null
+        && resource.data.owner == request.auth.uid
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.keys().hasOnly(['v', 'iv', 'ct', 'updated', 'owner'])
+        && request.resource.data.ct is string
+        && request.resource.data.ct.size() < 10000;
+      allow delete: if request.auth != null && resource.data.owner == request.auth.uid;
+    }
     match /{document=**} {
       allow read, write: if false;
     }

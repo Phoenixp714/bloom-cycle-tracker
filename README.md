@@ -11,7 +11,10 @@ read-only partner view.
   discharge are shared. Periods and predictions are always shared
   once sharing is on. She can reset the partner code or turn sharing off at any time.
 - **Works offline**, installs to the Home Screen, and has no account, ads or tracking.
-- **Backups:** a recovery code (when sharing is on) and backup files.
+- **Backups:** a short recovery code like `K7QM4-XPR2T` (when sharing is on)
+  that brings everything back on a new phone, plus backup files. The code
+  finds and unlocks a small encrypted record holding her sync keys. It can
+  only be checked online, one guess per request, so it can't be guessed.
 
 Predictions are estimates based on logged history. This app is not medical
 advice and must not be relied on to prevent pregnancy.
@@ -43,6 +46,7 @@ Sync uses a free Firebase project (Google). Only encrypted data is stored there.
    choose **production mode**, and create it.
 4. In Firestore, open the **Rules** tab, replace everything with the contents
    of [`firestore.rules`](firestore.rules), and click **Publish**.
+   Publish again whenever `firestore.rules` changes.
 5. Click the gear icon, then **Project settings → General → Your apps**.
    Click the web icon (`</>`), register an app called `Bloom` (skip hosting),
    and copy `apiKey` and `projectId` into [`config.js`](config.js).

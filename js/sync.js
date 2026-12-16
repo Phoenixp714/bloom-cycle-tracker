@@ -7,7 +7,10 @@
 // and can only read the partner copy.
 
 import * as fb from './firebase.js';
-import { encryptJSON, decryptJSON, newKey, randomId, packCode, unpackCode } from './crypto.js';
+import {
+  encryptJSON, decryptJSON, newKey, randomId, packCode, unpackCode,
+  newShortCode, formatShortCode, parseShortCode, shortCodeSecrets,
+} from './crypto.js';
 import { exportable, partnerView, normalize, cleanDays } from './store.js';
 
 const PAIR_PREFIX = 'BP1';
@@ -50,6 +53,8 @@ export async function enableSharing(app) {
     ownerKey: newKey(),
     partnerDocId: randomId(18),
     partnerKey: newKey(),
+    recoveryShort: newShortCode(),
+    recoverySaved: false,
     lastSyncedAt: null,
     dirty: true,
   };
@@ -61,11 +66,48 @@ export function pairingCode(sync) {
   return packCode(PAIR_PREFIX, { u: sync.uid, d: sync.partnerDocId, k: sync.partnerKey });
 }
 
+// The short recovery code to show her (like "K7QM4-XPR2T"), or null if it
+// hasn't been saved online yet.
 export function recoveryCode(sync) {
+  return sync && sync.recoveryShort && sync.recoverySaved ? formatShortCode(sync.recoveryShort) : null;
+}
+
+// Long-form code (older versions). Still accepted when restoring.
+export function longRecoveryCode(sync) {
   return packCode(RECOVERY_PREFIX, {
     u: sync.uid, r: sync.refreshToken, o: sync.ownerDocId, k: sync.ownerKey,
     pd: sync.partnerDocId, pk: sync.partnerKey,
   });
+}
+
+function recoveryPath(docId) {
+  return `recovery/${docId}`;
+}
+
+// Saves the small record her short recovery code unlocks: just what's
+// needed to reach and decrypt her owner copy.
+export async function saveRecovery(app) {
+  const sync = app.state.sync;
+  if (!sync) return;
+  if (!sync.recoveryShort) {
+    sync.recoveryShort = newShortCode();
+    sync.recoverySaved = false;
+    app.persist({ silent: true });
+  }
+  if (sync.recoverySaved) return;
+  const s = await getSession(sync);
+  const { docId, key } = await shortCodeSecrets(sync.recoveryShort);
+  const path = recoveryPath(docId);
+  const blob = await encryptJSON(key, {
+    u: sync.uid, r: sync.refreshToken, o: sync.ownerDocId, k: sync.ownerKey,
+    // Fallback only: the owner copy carries the current partner code.
+    pd: sync.partnerDocId, pk: sync.partnerKey,
+  }, path);
+  await fb.putBlob(s, path, blob, { owner: sync.uid });
+  if (app.state.sync === sync) {
+    sync.recoverySaved = true;
+    app.persist({ silent: true });
+  }
 }
 
 export function schedulePush(app, delay = 1500) {
@@ -101,6 +143,10 @@ export async function pushNow(app) {
         await fb.putBlob(s, pPath, partnerBlob);
         // Anything changed while uploading goes up in another round.
         if (app.state.updatedAt !== before) pushAgain = true;
+        if (!sync.recoverySaved) {
+          // Never let this hold up syncing; it's retried on the next push.
+          try { await saveRecovery(app); } catch { /* retried later */ }
+        }
         if (app.state.sync === sync) {
           sync.lastSyncedAt = new Date().toISOString();
           sync.dirty = pushAgain;
@@ -138,6 +184,14 @@ export async function disableSharing(app) {
   const sync = app.state.sync;
   if (!sync) return;
   const s = await getSession(sync);
+  if (sync.recoveryShort) {
+    const { docId } = await shortCodeSecrets(sync.recoveryShort);
+    try {
+      await fb.deleteBlob(s, recoveryPath(docId));
+    } catch (err) {
+      if (err.code !== 'denied') throw err;
+    }
+  }
   await fb.deleteBlob(s, partnerPath(sync.uid, sync.partnerDocId));
   await fb.deleteBlob(s, ownerPath(sync));
   app.state.sync = null;
@@ -147,13 +201,36 @@ export async function disableSharing(app) {
 
 // Restores her data on a new phone from the recovery code.
 export async function restoreFromRecovery(code) {
-  const c = unpackCode(RECOVERY_PREFIX, code);
-  if (!c || !c.u || !c.r || !c.o || !c.k) throw new fb.SyncError('badcode', 'That code is not valid');
+  const short = parseShortCode(code);
+  let c;
+  if (short) {
+    const { docId, key } = await shortCodeSecrets(short);
+    const path = recoveryPath(docId);
+    const guest = await fb.signUpAnonymous();
+    let blob;
+    try {
+      blob = await fb.getBlob(guest, path);
+    } catch (err) {
+      if (err.code === 'notfound') throw new fb.SyncError('badcode', "That recovery code wasn't found. Check each character and try again.");
+      throw err;
+    }
+    try {
+      c = await decryptJSON(key, blob, path);
+    } catch {
+      throw new fb.SyncError('badcode', 'Could not unlock the data with that code');
+    }
+  } else {
+    c = unpackCode(RECOVERY_PREFIX, code);
+  }
+  if (!c || !c.u || !c.r || !c.o || !c.k) {
+    throw new fb.SyncError('badcode', 'That code is not valid. Recovery codes look like K7QM4-XPR2T.');
+  }
   const acct = { uid: c.u, refreshToken: c.r };
   const s = await getSession(acct);
   const sync = {
     uid: c.u, refreshToken: acct.refreshToken, ownerDocId: c.o, ownerKey: c.k,
     partnerDocId: c.pd || randomId(18), partnerKey: c.pk || newKey(),
+    recoveryShort: short || null, recoverySaved: !!short,
     lastSyncedAt: null, dirty: true,
   };
   const blob = await fb.getBlob(s, ownerPath(sync));

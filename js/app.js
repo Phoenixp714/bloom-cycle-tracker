@@ -9,7 +9,7 @@ import {
   toast, openSheet, updateSheet, closeSheet, sheetIsOpen, confirmDialog, cancelDialog, copyText, esc, icon,
 } from './ui.js';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const LOCK_AFTER_MS = 60 * 1000;
 const PARTNER_REFRESH_MS = 5 * 60 * 1000;
 
@@ -561,7 +561,7 @@ async function resetPartner() {
 async function disableSharing() {
   const ok = await confirmDialog({
     title: 'Stop sharing?',
-    body: 'Your partner will lose access, and the encrypted online copy will be deleted. Everything stays on this phone. Your old recovery code will stop working.',
+    body: 'Your partner will lose access, and the encrypted online copy will be deleted. Everything stays on this phone. Your recovery code will stop working.',
     ok: 'Stop sharing',
     danger: true,
   });
@@ -578,18 +578,30 @@ async function disableSharing() {
 async function showRecovery() {
   const ok = await confirmDialog({
     title: 'Show recovery code?',
-    body: 'This code unlocks <b>all</b> of your data. Never send it to anyone, including your partner.',
+    body: 'This code unlocks <b>all</b> of your data, so keep it private.',
     ok: 'Show it',
   });
   if (!ok || app.locked || !app.state.sync) return;
+  if (!sync.recoveryCode(app.state.sync)) {
+    try {
+      await sync.saveRecovery(app);
+    } catch (err) {
+      toast(err.code === 'network'
+        ? 'Connect to the internet to get your recovery code.'
+        : "Couldn't create your recovery code. Please try again later.", 4500);
+      return;
+    }
+    if (app.locked || !app.state.sync) return;
+  }
   const code = sync.recoveryCode(app.state.sync);
   openSheet(`
     <div class="sheet-head"><span></span><div class="sheet-title"><h2>Recovery code</h2></div>
       <button class="icon-btn" data-action="close-sheet" aria-label="Close">${icon('close')}</button></div>
-    <div class="sheet-body">
-      <p class="muted">Save this in a password manager or a private note. On a new phone, open Bloom and choose <b>Restore from recovery code</b>.</p>
-      <code class="code-block">${esc(code)}</code>
-      <div class="btn-row"><button class="btn primary" data-action="copy-pairing" data-text="${esc(code)}">Copy code</button></div>
+    <div class="sheet-body center">
+      <p class="muted">Write this down or save it somewhere off this phone. On a new phone, open Bloom and choose <b>Restore from recovery code</b>.</p>
+      <div class="short-code" aria-label="${esc(code.split('').join(' '))}">${esc(code)}</div>
+      <p class="hint">No zeros, ones, O's or I's, so there's nothing to mix up. Capitals don't matter.</p>
+      <div class="btn-row center"><button class="btn secondary" data-action="copy-pairing" data-text="${esc(code)}">Copy code</button></div>
     </div>`);
 }
 

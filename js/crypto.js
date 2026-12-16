@@ -88,3 +88,46 @@ export async function hashPin(pin, saltB64) {
   );
   return { salt: b64uEncode(salt), hash: b64uEncode(new Uint8Array(bits)) };
 }
+
+// ---------- Short recovery codes ----------
+// 10 characters from an alphabet without look-alikes (no 0/O, 1/I/L),
+// shown as "K7QM4-XPR2T". About 50 bits: the code is only ever checked
+// online, one request per guess, so it can't be guessed in practice.
+export const SHORT_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+export const SHORT_LEN = 10;
+
+export function newShortCode() {
+  let out = '';
+  while (out.length < SHORT_LEN) {
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    for (const x of b) {
+      if (x < 248 && out.length < SHORT_LEN) out += SHORT_ALPHABET[x % 31]; // 248 = 8 * 31: no bias
+    }
+  }
+  return out;
+}
+
+export function formatShortCode(code) {
+  return `${code.slice(0, 5)}-${code.slice(5)}`;
+}
+
+// Cleans up what she typed. Returns the 10 characters, or null.
+export function parseShortCode(input) {
+  const c = String(input || '').toUpperCase().replace(/[\s-]/g, '');
+  if (c.length !== SHORT_LEN) return null;
+  for (const ch of c) if (!SHORT_ALPHABET.includes(ch)) return null;
+  return c;
+}
+
+// Where the recovery record lives and the key that unlocks it, both
+// derived from the short code.
+export async function shortCodeSecrets(code) {
+  const id = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(`bloom-recovery-id:${code}`)));
+  const base = await crypto.subtle.importKey('raw', enc.encode(code), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode('bloom-recovery-key'), iterations: 200000 },
+    base,
+    256,
+  );
+  return { docId: b64uEncode(id), key: b64uEncode(new Uint8Array(bits)) };
+}

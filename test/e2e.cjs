@@ -206,16 +206,33 @@ function isoAdd(iso, n) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d
 
   // ---------- Recovery on a new phone ----------
   console.log('step: Recovery on a new phone');
-  const recovery = await owner.evaluate(async () => {
+  await owner.waitForFunction(() => window.__bloom.state.sync.recoverySaved, null, { timeout: 15000 });
+  // Shown in Settings as a short code.
+  await tap(owner, '[data-view="settings"]');
+  await tap(owner, '[data-action="show-recovery"]');
+  await confirm(owner);
+  await owner.waitForSelector('.sheet .short-code');
+  const recovery = (await owner.textContent('.sheet .short-code')).trim();
+  assert.match(recovery, /^[2-9A-HJKMNP-Z]{5}-[2-9A-HJKMNP-Z]{5}$/, 'short recovery code');
+  await shot(owner, '12b-recovery-code');
+  await tap(owner, '.sheet [data-action="close-sheet"]');
+  await owner.waitForTimeout(300);
+  const longRecovery = await owner.evaluate(async () => {
     const m = await import('./js/sync.js');
-    return m.recoveryCode(window.__bloom.state.sync);
+    return m.longRecoveryCode(window.__bloom.state.sync);
   });
   const newCtx = await newPhone(browser);
   const fresh = await newCtx.newPage();
   watch(fresh, 'restored');
   await fresh.goto(BASE);
   await tap(fresh, '[data-step="restore"]');
-  await fresh.fill('[data-ob="recovery"]', recovery);
+  // A wrong code is refused nicely.
+  await fresh.fill('[data-ob="recovery"]', 'ABCDE-FGHJK');
+  await tap(fresh, '[data-action="restore"]');
+  await fresh.waitForFunction(() => /wasn't found/.test(document.getElementById('toast').textContent), null, { timeout: 15000 });
+  // Typed the way she'd copy it from paper: lower case, a space instead of the dash.
+  await fresh.fill('[data-ob="recovery"]', recovery.toLowerCase().replace('-', ' '));
+  await shot(fresh, '12c-restore');
   await tap(fresh, '[data-action="restore"]');
   await fresh.waitForSelector('.ring-day', { timeout: 15000 });
   const counts = await Promise.all([owner, fresh].map((p) => p.evaluate(() => Object.keys(window.__bloom.state.days).length)));
@@ -247,7 +264,7 @@ function isoAdd(iso, n) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d
   watch(oldRec, 'old-recovery');
   await oldRec.goto(BASE);
   await tap(oldRec, '[data-step="restore"]');
-  await oldRec.fill('[data-ob="recovery"]', recovery);
+  await oldRec.fill('[data-ob="recovery"]', longRecovery); // codes from older versions still work
   await tap(oldRec, '[data-action="restore"]');
   await oldRec.waitForSelector('.ring-day', { timeout: 15000 });
   const [ownPd, recPd] = await Promise.all([owner, oldRec].map((p) => p.evaluate(() => window.__bloom.state.sync.partnerDocId)));
@@ -317,7 +334,7 @@ function isoAdd(iso, n) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d
   });
   await owner.waitForSelector('.pin');
   assert.equal(await owner.locator('[data-dlg]').count(), 0, 'dialog closed on lock');
-  assert.equal(await owner.locator('.sheet .code-block').count(), 0, 'recovery code not shown');
+  assert.equal(await owner.locator('.sheet .short-code').count(), 0, 'recovery code not shown');
   for (const k of '1234') await tap(owner, `[data-pin="${k}"]`);
   await owner.waitForSelector('.tabs');
 
@@ -327,6 +344,16 @@ function isoAdd(iso, n) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d
   await tap(owner, '[data-action="disable-sharing"]');
   await confirm(owner);
   await owner.waitForSelector('[data-action="enable-sharing"]');
+  // The recovery code stops working once sharing is off.
+  const goneCtx = await newPhone(browser);
+  const gone = await goneCtx.newPage();
+  watch(gone, 'gone');
+  await gone.goto(BASE);
+  await tap(gone, '[data-step="restore"]');
+  await gone.fill('[data-ob="recovery"]', recovery);
+  await tap(gone, '[data-action="restore"]');
+  await gone.waitForFunction(() => /wasn't found/.test(document.getElementById('toast').textContent), null, { timeout: 15000 });
+  await goneCtx.close();
 
   // ---------- Dark mode + offline ----------
   console.log('step: Dark mode + offline');

@@ -436,3 +436,21 @@ textarea { resize: vertical; }
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* Short recovery code */
+.short-code {
+  font: 600 32px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.08em;
+  margin: 16px 0 6px;
+  padding: 16px 12px;
+  border-radius: 14px;
+  background: var(--card-2, rgba(127, 127, 127, 0.08));
+  user-select: all;
+  -webkit-user-select: all;
+}
+.code-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.short-code + .hint { text-align: center; }

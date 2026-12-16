@@ -82,7 +82,7 @@ export async function refreshSession(refreshToken) {
 }
 
 // Documents hold one encrypted blob: { v, iv, ct, updated }.
-export async function putBlob(session, path, blob) {
+export async function putBlob(session, path, blob, extra = {}) {
   const body = {
     fields: {
       v: { integerValue: '1' },
@@ -91,6 +91,7 @@ export async function putBlob(session, path, blob) {
       updated: { timestampValue: new Date().toISOString() },
     },
   };
+  for (const [k, v] of Object.entries(extra)) body.fields[k] = { stringValue: v };
   await request(docUrl(path), {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.idToken}` },

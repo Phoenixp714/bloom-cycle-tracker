@@ -599,7 +599,7 @@ export function settingsView(app) {
 
     <section class="card">
       <h2 class="card-title">Backup</h2>
-      ${s ? `<p class="muted">Your recovery code restores everything on a new phone. Keep it somewhere safe and private, like your password manager.</p>
+      ${s ? `<p class="muted">If you get a new phone, your recovery code brings everything back. Write it down or save it somewhere off this phone.</p>
         <button class="btn secondary block" data-action="show-recovery">Show recovery code</button>` : ''}
       <p class="muted">${s ? 'You can also save' : 'Save'} a backup file of everything you've logged.</p>
       <div class="btn-row">
@@ -799,9 +799,10 @@ export function onboardingView(app) {
     return `<div class="onboard">
       <button class="btn ghost small back" data-action="onboard" data-step="welcome">${icon('left')} Back</button>
       <h1>Restore your data</h1>
-      <p class="muted">Paste the recovery code you saved from Settings → Backup. Or restore a backup file.</p>
+      <p class="muted">Enter the recovery code from Settings → Backup on your old phone. Or restore a backup file.</p>
       <label class="field"><span>Recovery code</span>
-        <textarea rows="4" data-ob="recovery" autocapitalize="off" autocorrect="off" spellcheck="false">${esc(app.onboard.recovery)}</textarea></label>
+        <input type="text" class="code-input" data-ob="recovery" placeholder="XXXXX-XXXXX" value="${esc(app.onboard.recovery)}"
+          autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false"></label>
       <button class="btn primary block" data-action="restore" ${app.busy ? 'disabled' : ''}>${app.busy ? 'Restoring…' : 'Restore'}</button>
       <button class="btn ghost block" data-action="import">Restore from a backup file instead</button>
       <input type="file" id="import-file" accept="application/json,.json" hidden>
