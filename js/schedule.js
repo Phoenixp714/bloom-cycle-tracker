@@ -94,8 +94,11 @@ export function eventsFrom(a) {
   return ev;
 }
 
-function eventDates(events, event, today) {
+function eventDates(events, event, today, offset) {
   if (event === 'daily') return [today, addDays(today, -1)];
+  // "N days after her period starts" counts from the day it really started
+  // (the expected date has passed by then, and may have been wrong).
+  if (event === 'period' && offset > 0) return [events.lastStart].filter(isValidISO);
   const list = event === 'period' ? events.periods
     : event === 'ovulation' ? events.ovulations
       : event === 'fertile' ? events.fertileStarts
@@ -143,7 +146,7 @@ export function dueReminders({ role, prefs, name }, events, now) {
   if (!events) return out;
   const p = cleanPrefs(prefs, role);
   for (const r of activeReminders(role, p, name || 'Your partner')) {
-    for (const d of eventDates(events, r.event, now.date)) {
+    for (const d of eventDates(events, r.event, now.date, r.offset)) {
       const fire = addDays(d, r.offset);
       const late = diffDays(fire, now.date) * 1440 + now.minutes - toMin(r.time);
       const windowMin = r.event === 'daily' ? DAILY_WINDOW_MIN : SEND_WINDOW_MIN;

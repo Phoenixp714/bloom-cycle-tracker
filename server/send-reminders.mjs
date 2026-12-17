@@ -85,57 +85,86 @@ export async function run({ now = new Date(), db = init() } = {}) {
   const eventsCache = new Map();
   const stats = { phones: subs.size, sent: 0, removed: 0, failed: 0 };
 
+  // One phone should have one record. If it has more (it was connected
+  // again without turning reminders off first), keep only the newest so
+  // nothing arrives twice.
+  const newest = new Map();
+  const docs = [];
   for (const doc of subs.docs) {
     const sub = doc.data();
     if (!sub.push || !allowedEndpoint(sub.push.endpoint) || !sub.push.keys) continue;
-    if (!sub.eventsId) continue;
-    if (!eventsCache.has(sub.eventsId)) {
-      const ev = await db.doc(`events/${sub.eventsId}`).get();
-      eventsCache.set(sub.eventsId, ev.exists ? ev.data() : null);
-    }
-    const events = eventsCache.get(sub.eventsId);
-    if (!events) continue; // sharing turned off or partner code reset
-
-    const local = localNow(sub.tz, now);
-    const sent = { ...(sub.sent || {}) };
-    const due = dueReminders({ role: sub.role === 'partner' ? 'partner' : 'owner', prefs: sub.prefs, name: sub.name }, events, local)
-      .filter((r) => !sent[r.key]);
-    let gone = false;
-    let changed = false;
-    for (const r of due) {
-      try {
-        await webpush.sendNotification(
-          { endpoint: sub.push.endpoint, keys: sub.push.keys },
-          JSON.stringify({ title: 'Bloom', body: r.body, tag: r.key }),
-          { TTL: 6 * 3600, urgency: 'normal', vapidDetails: vapid, timeout: 15000 },
-        );
-        sent[r.key] = local.date;
-        changed = true;
-        stats.sent += 1;
-      } catch (err) {
-        if (err && (err.statusCode === 404 || err.statusCode === 410)) {
-          gone = true; // the phone unsubscribed or the app was removed
-          break;
-        }
-        stats.failed += 1; // try again next hour
-      }
-    }
-    if (gone) {
-      await doc.ref.delete();
+    const prev = newest.get(sub.push.endpoint);
+    if (prev && String(prev.data().updated || '') >= String(sub.updated || '')) {
+      await doc.ref.delete().catch(() => {});
       stats.removed += 1;
       continue;
     }
-    // Forget sent markers after a month.
-    for (const [k, d] of Object.entries(sent)) {
-      if (typeof d !== 'string' || diffDays(d, local.date) > 31) {
-        delete sent[k];
-        changed = true;
-      }
+    if (prev) {
+      await prev.ref.delete().catch(() => {});
+      stats.removed += 1;
     }
-    if (changed) await doc.ref.update({ sent });
+    newest.set(sub.push.endpoint, doc);
   }
-  console.log(`Checked ${stats.phones} phone(s): sent ${stats.sent}, removed ${stats.removed} expired, ${stats.failed} failed.`);
+  for (const doc of subs.docs) if (newest.get((doc.data().push || {}).endpoint) === doc) docs.push(doc);
+
+  for (const doc of docs) {
+    try {
+      await sendFor(doc, { db, vapid, eventsCache, now, stats });
+    } catch {
+      stats.failed += 1; // one bad record never stops the others
+    }
+  }
+  console.log(`Checked ${stats.phones} phone(s): sent ${stats.sent}, removed ${stats.removed} expired or duplicate, ${stats.failed} failed.`);
   return stats;
+}
+
+async function sendFor(doc, { db, vapid, eventsCache, now, stats }) {
+  const sub = doc.data();
+  if (!sub.eventsId || typeof sub.eventsId !== 'string') return;
+  if (!eventsCache.has(sub.eventsId)) {
+    const ev = await db.doc(`events/${sub.eventsId}`).get();
+    eventsCache.set(sub.eventsId, ev.exists ? ev.data() : null);
+  }
+  const events = eventsCache.get(sub.eventsId);
+  if (!events) return; // sharing turned off or partner code reset
+
+  const local = localNow(sub.tz, now);
+  const sent = { ...(sub.sent || {}) };
+  const due = dueReminders({ role: sub.role === 'partner' ? 'partner' : 'owner', prefs: sub.prefs, name: sub.name }, events, local)
+    .filter((r) => !sent[r.key]);
+  let gone = false;
+  let changed = false;
+  for (const r of due) {
+    try {
+      await webpush.sendNotification(
+        { endpoint: sub.push.endpoint, keys: sub.push.keys },
+        JSON.stringify({ title: 'Bloom', body: r.body, tag: r.key }),
+        { TTL: 6 * 3600, urgency: 'normal', vapidDetails: vapid, timeout: 15000 },
+      );
+      sent[r.key] = local.date;
+      changed = true;
+      stats.sent += 1;
+    } catch (err) {
+      if (err && (err.statusCode === 404 || err.statusCode === 410)) {
+        gone = true; // the phone unsubscribed or the app was removed
+        break;
+      }
+      stats.failed += 1; // try again next hour
+    }
+  }
+  if (gone) {
+    await doc.ref.delete();
+    stats.removed += 1;
+    return;
+  }
+  // Forget sent markers after a month.
+  for (const [k, d] of Object.entries(sent)) {
+    if (typeof d !== 'string' || diffDays(d, local.date) > 31) {
+      delete sent[k];
+      changed = true;
+    }
+  }
+  if (changed) await doc.ref.update({ sent });
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

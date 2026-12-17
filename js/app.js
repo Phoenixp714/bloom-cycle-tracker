@@ -10,7 +10,7 @@ import {
   toast, openSheet, updateSheet, closeSheet, sheetIsOpen, confirmDialog, cancelDialog, copyText, esc, icon,
 } from './ui.js';
 
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 const LOCK_AFTER_MS = 60 * 1000;
 const PARTNER_REFRESH_MS = 5 * 60 * 1000;
 
@@ -69,7 +69,7 @@ const app = {
         sync.schedulePush(this, s.error === 'network' ? 30000 : 120000);
       }
       rem.refresh(this); // her dates or partner code may have changed
-      if (!sheetIsOpen() && (this.view === 'settings' || this.view === 'today')) render();
+      if (this.view === 'settings' || this.view === 'today') bgRender();
     }
   },
 };
@@ -78,6 +78,7 @@ window.__bloom = app; // handy for debugging
 // ---------- Rendering ----------
 
 function render() {
+  missedRender = false;
   const st = app.state;
   document.body.dataset.role = st.role || 'none';
   if (app.locked || app.pin) {
@@ -117,6 +118,47 @@ function render() {
       ${tabs.map(([v, label]) => `<button class="tab ${app.view === v ? 'on' : ''}" data-action="go" data-view="${v}" ${app.view === v ? 'aria-current="page"' : ''}>
         ${icon(v)}<span>${label}</span></button>`).join('')}
     </nav>`;
+}
+
+// Re-renders for background updates (sync finished, new partner data, new
+// day). Never while a sheet is open, and never in the middle of typing or
+// picking a time: that waits until the field is left.
+let deferredRender = false;
+let pointerDown = false;
+document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+document.addEventListener('pointerup', () => { pointerDown = false; }, true);
+document.addEventListener('pointercancel', () => { pointerDown = false; }, true);
+
+function editingField() {
+  const el = document.activeElement;
+  if (!el || !root.contains(el)) return false;
+  if (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+  return el.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit'].includes(el.type);
+}
+
+let missedRender = false;
+function bgRender() {
+  if (app.pin) return;
+  if (sheetIsOpen()) {
+    missedRender = true;
+    return;
+  }
+  if (!editingField()) {
+    deferredRender = false;
+    render();
+    return;
+  }
+  if (deferredRender) return;
+  deferredRender = true;
+  document.activeElement.addEventListener('blur', function later() {
+    // Let a tap that moved the focus finish first, so it isn't lost.
+    setTimeout(() => {
+      if (!deferredRender) return;
+      if (pointerDown) return later();
+      deferredRender = false;
+      bgRender();
+    }, 350);
+  }, { once: true });
 }
 
 function go(view) {
@@ -187,7 +229,9 @@ document.addEventListener('click', async (ev) => {
       return;
     case 'close-sheet':
       flushInput();
-      return closeSheet();
+      closeSheet();
+      if (missedRender) render(); // an update arrived while the sheet was open
+      return;
     case 'period-start': {
       editDay(today, (e) => { if (!e.flow || e.flow === 'spotting') e.flow = 'medium'; });
       render();
@@ -341,13 +385,14 @@ document.addEventListener('click', async (ev) => {
       }
       const event = document.getElementById('rem-event').value;
       const offset = Number(document.getElementById('rem-offset').value);
-      const time = document.getElementById('rem-time').value;
+      const time = document.getElementById('rem-time').value.slice(0, 5);
       if (rem.get(app).prefs.custom.length >= 20) {
         toast('You can have up to 20 of your own reminders.');
         return;
       }
       rem.updatePrefs(app, (p) => {
-        p.custom.push({ id: Math.random().toString(36).slice(2, 10), text, event, offset, time: time || p.time });
+        // Left at the usual time, it follows "Send at" if that changes later.
+        p.custom.push({ id: Math.random().toString(36).slice(2, 10), text, event, offset, time: time && time !== p.time ? time : null });
       });
       closeSheet();
       toast('Reminder added');
@@ -390,6 +435,15 @@ function flushInput() {
 }
 
 let nameTimer = null;
+let pendingName = null;
+function flushName() {
+  if (pendingName === null) return;
+  clearTimeout(nameTimer);
+  const v = pendingName;
+  pendingName = null;
+  if (app.state.profile.name !== v) app.change((st) => { st.profile.name = v; });
+}
+
 document.addEventListener('input', (ev) => {
   const t = ev.target;
   if (t.dataset.input && app.sheetDate) {
@@ -399,7 +453,8 @@ document.addEventListener('input', (ev) => {
   if (t.dataset.ob) captureOnboardInputs();
   if (t.dataset.setting === 'name') {
     clearTimeout(nameTimer);
-    nameTimer = setTimeout(() => app.change((st) => { st.profile.name = t.value.trim().slice(0, 40); }), 400);
+    pendingName = t.value.trim().slice(0, 40);
+    nameTimer = setTimeout(flushName, 400);
   }
 });
 
@@ -414,8 +469,9 @@ document.addEventListener('change', (ev) => {
     rem.updatePrefs(app, (p) => { p.builtins[t.dataset.key] = t.checked; });
   }
   if (t.dataset.rem === 'time' && t.value) {
-    rem.updatePrefs(app, (p) => { p.time = t.value; });
-    render();
+    rem.updatePrefs(app, (p) => { p.time = t.value.slice(0, 5); });
+    // Not straight away: some phones send this while the time wheel is still open.
+    bgRender();
   }
   if (t.id === 'rem-event') {
     t.closest('.rem-when').classList.toggle('daily', t.value === 'daily');
@@ -482,7 +538,19 @@ async function doPair() {
   render();
   try {
     const partner = await sync.pairWith(code);
-    app.state = normalize({ ...defaultState(), role: 'partner', partner });
+    const old = app.state;
+    if (old.partner && old.reminders && old.reminders.on) {
+      // This phone was connected before (a new link opened over it): stop
+      // the old connection's reminders so they don't arrive twice.
+      old.role = 'partner';
+      await rem.turnOff(app, { quiet: true });
+    }
+    const keptPrefs = app.keptReminderPrefs || (old.reminders && old.reminders.prefs) || null;
+    app.keptReminderPrefs = null;
+    app.state = normalize({
+      ...defaultState(), role: 'partner', partner, lock: old.lock,
+      reminders: keptPrefs ? { on: false, prefs: keptPrefs } : null,
+    });
     app.state.partner = partner;
     app.persist();
     app.view = 'today';
@@ -828,6 +896,10 @@ async function wipeAll() {
 }
 
 function resetApp() {
+  clearTimeout(nameTimer);
+  pendingName = null;
+  if (pendingInput) clearTimeout(pendingInput.timer);
+  pendingInput = null;
   wipe();
   sync.forgetSession();
   app.state = defaultState();
@@ -857,7 +929,7 @@ async function refreshPartner(manual = false) {
   } finally {
     app.refreshing = false;
     app.persist({ silent: true });
-    if (!sheetIsOpen()) render();
+    bgRender();
   }
 }
 
@@ -869,6 +941,8 @@ async function partnerRecode() {
   });
   if (!ok) return;
   await rem.turnOff(app, { quiet: true });
+  // Her reminder choices carry over to the new connection.
+  app.keptReminderPrefs = (app.state.reminders && app.state.reminders.prefs) || null;
   const lock = app.state.lock;
   app.state = defaultState();
   app.state.lock = lock;
@@ -921,6 +995,9 @@ let hiddenAt = null;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     hiddenAt = Date.now();
+    // Save anything half-typed: the phone may close the app in the background.
+    flushInput();
+    flushName();
     if (app.state.sync && app.state.sync.dirty) sync.pushNow(app).catch(() => {});
     return;
   }
@@ -930,6 +1007,7 @@ document.addEventListener('visibilitychange', () => {
   // between uses, rather than in the middle of logging something.
   if (updateReady && away > 1000 && !sheetIsOpen()) {
     flushInput();
+    flushName();
     location.reload();
     return;
   }
@@ -946,7 +1024,8 @@ document.addEventListener('visibilitychange', () => {
       if (!p.fetchedAt || Date.now() - new Date(p.fetchedAt).getTime() > 60000) refreshPartner();
     }
   }
-  if (!sheetIsOpen()) render();
+  if (app.locked) render();
+  else bgRender();
 });
 
 window.addEventListener('online', () => {
@@ -964,7 +1043,7 @@ setInterval(() => {
   const t = todayISO();
   if (t === shownDay) return;
   shownDay = t;
-  if (!sheetIsOpen() && !app.pin) render();
+  bgRender();
 }, 30 * 1000);
 
 function start() {

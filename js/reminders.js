@@ -114,10 +114,13 @@ async function save(app, { create = false } = {}) {
   const r = get(app);
   if (!r.on && !create) return;
   const session = await sync.sessionFor(app);
-  const sub = await pushSubscription(await vapidKey(session), { create: true });
+  const key = await vapidKey(session);
+  if (!r.on && !create) return; // turned off meanwhile
+  const sub = await pushSubscription(key, { create: true });
   const rec = record(app, sub);
   const hash = JSON.stringify(rec);
   if (hash === r.savedHash && !create) return;
+  if (!r.on && !create) return;
   if (!r.subId) r.subId = randomId(24);
   await fb.putDoc(session, `subs/${r.subId}`, { ...rec, updated: new Date().toISOString() });
   r.savedHash = hash;
@@ -140,18 +143,34 @@ export async function turnOff(app, { quiet = false } = {}) {
   const r = app.state.reminders;
   if (!r) return;
   clearTimeout(saveTimer);
+  const wasOn = r.on;
+  r.on = false; // stops any save that is in flight from writing again
+  if (saving) await saving.catch(() => {});
+  clearTimeout(saveTimer);
   try {
     if (r.subId && uid(app)) {
       const session = await sync.sessionFor(app);
       await fb.deleteDoc(session, `subs/${r.subId}`);
     }
+  } catch (err) {
+    if (!quiet) {
+      r.on = wasOn;
+      throw err;
+    }
+  }
+  // Even if the record couldn't be deleted (offline), ending the push
+  // subscription stops the notifications: the sender then drops the record.
+  try {
     if ('serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.getRegistration();
       const sub = reg && reg.pushManager && await reg.pushManager.getSubscription();
       if (sub) await sub.unsubscribe();
     }
   } catch (err) {
-    if (!quiet) throw err;
+    if (!quiet) {
+      r.on = wasOn;
+      throw err;
+    }
   }
   r.on = false;
   r.subId = null;

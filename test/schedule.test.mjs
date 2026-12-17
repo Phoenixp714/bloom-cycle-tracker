@@ -97,6 +97,18 @@ test('custom reminders: before/after events, every day, own time', () => {
   assert.deepEqual(dueReminders({ role: 'owner', prefs }, ev, at('2026-12-16', '08:00')).map((d) => d.key), []);
 });
 
+test('"days after her period starts" counts from the real start, not the guess', () => {
+  const prefs = cleanPrefs({
+    builtins: { periodSoon: false, periodToday: false, ovulation: false },
+    custom: [{ id: 'iron', text: 'Take iron', event: 'period', offset: 2, time: '20:00' }],
+  }, 'owner');
+  // Expected Dec 22 but not started: nothing on Dec 24.
+  assert.deepEqual(dueReminders({ role: 'owner', prefs }, ev, at('2026-12-24', '20:05')), []);
+  // Started Dec 25 (now the last start): fires Dec 27.
+  const started = { ...ev, lastStart: '2026-12-25', periods: ['2027-01-22'] };
+  assert.deepEqual(dueReminders({ role: 'owner', prefs }, started, at('2026-12-27', '20:05')).map((d) => d.key), ['c-iron:2026-12-27']);
+});
+
 test('preferences are cleaned up', () => {
   const p = cleanPrefs({
     time: '25:00',

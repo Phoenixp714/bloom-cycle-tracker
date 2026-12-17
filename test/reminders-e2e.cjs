@@ -213,7 +213,7 @@ function minutesAgo(n) {
   await me.fill('[data-rem="time"]', minutesAgo(1));
   await me.locator('[data-rem="time"]').dispatchEvent('change');
   await me.waitForTimeout(2500);
-  const mySubId = await me.evaluate(() => window.__bloom.state.reminders.subId);
+  let mySubId = await me.evaluate(() => window.__bloom.state.reminders.subId);
   const mySub = await adminGet(`subs/${mySubId}`);
   assert.equal(mySub.fields.role.stringValue, 'partner');
   assert.equal(mySub.fields.name.stringValue, 'Mia');
@@ -230,8 +230,19 @@ function minutesAgo(n) {
   assert.ok(evDoc, 'her dates published');
   assert.ok(!JSON.stringify(evDoc).includes('medium'), 'no logs in the dates record');
 
+  // A leftover record for the same phone (e.g. from an earlier connection)
+  // must not make anything arrive twice.
+  const dup = JSON.parse(JSON.stringify(mySub));
+  dup.fields.updated = { stringValue: '2020-01-01T00:00:00.000Z' };
+  delete dup.name; delete dup.createTime; delete dup.updateTime;
+  const dupId = 'leftover-record-for-the-same-phone';
+  const put = await fetch(`${FS}/subs/${dupId}`, { method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: JSON.stringify(dup) });
+  assert.ok(put.ok, 'leftover record written');
+
   received.length = 0;
   console.log('  sender:', await runSender());
+  assert.equal(await adminGet(`subs/${dupId}`), null, 'leftover duplicate removed');
+  assert.ok(await adminGet(`subs/${mySubId}`), 'current record kept');
   const toHer = received.filter((m) => m.endpoint === herKeys.endpoint).map((m) => decrypt(m, herKeys));
   const toMe = received.filter((m) => m.endpoint === myKeys.endpoint).map((m) => decrypt(m, myKeys));
   assert.deepEqual(toHer.map((m) => m.body), ['Drink some water'], 'her custom reminder');
@@ -266,6 +277,48 @@ function minutesAgo(n) {
   });
   await her.waitForTimeout(1000);
   assert.deepEqual(await sw.evaluate(() => self.__shown), [['Bloom', 'Test reminder body', 'test:1']]);
+
+  console.log('step: Partner connects again with a new code');
+  const myTime = await me.evaluate(() => window.__bloom.state.reminders.prefs.time);
+  await tap(her, '[data-view="settings"]');
+  await tap(her, '[data-action="reset-partner"]');
+  await confirm(her);
+  await her.waitForSelector('.qr svg', { timeout: 15000 });
+  await tap(her, '.sheet [data-action="close-sheet"]');
+  const link2 = await her.evaluate(async () => {
+    const m = await import('./js/sync.js');
+    return `${location.origin}${location.pathname}#pair=${encodeURIComponent(m.pairingCode(window.__bloom.state.sync))}`;
+  });
+  await me.goto('about:blank');
+  await me.goto(link2);
+  await tap(me, '[data-action="pair"]');
+  await me.waitForSelector('.ring', { timeout: 15000 });
+  assert.equal(await adminGet(`subs/${mySubId}`), null, 'old connection\'s reminder record removed');
+  const r2 = await me.evaluate(() => window.__bloom.state.reminders);
+  assert.equal(r2.on, false);
+  assert.equal(r2.prefs.time, myTime, 'reminder choices kept');
+  await tap(me, '[data-view="settings"]');
+  await tap(me, '[data-action="rem-on"]');
+  await waitToast(me, /Reminders are on/);
+  mySubId = await me.evaluate(() => window.__bloom.state.reminders.subId);
+  assert.ok(await adminGet(`subs/${mySubId}`));
+
+  console.log('step: Typing is not interrupted by a sync');
+  await tap(her, '[data-view="settings"]');
+  const nameBox = her.locator('[data-setting="name"]');
+  await nameBox.click();
+  await nameBox.press('End');
+  await her.keyboard.type('ssy', { delay: 150 });
+  // The name is saved and synced while the box still has focus.
+  await her.waitForFunction(() => window.__bloom.state.profile.name === 'Miassy', null, { timeout: 5000 });
+  await her.waitForFunction(() => !window.__bloom.state.sync.dirty && !window.__bloom.state.sync.error, null, { timeout: 15000 });
+  await her.waitForTimeout(400);
+  await her.keyboard.type(' R', { delay: 100 });
+  assert.equal(await her.evaluate(() => document.activeElement && document.activeElement.dataset.setting), 'name', 'still typing');
+  assert.equal(await nameBox.inputValue(), 'Miassy R');
+  await her.locator('h1').first().click();
+  await her.waitForTimeout(800);
+  assert.equal(await her.evaluate(() => window.__bloom.state.profile.name), 'Miassy R');
 
   console.log('step: Partner turns reminders off');
   await tap(me, '[data-action="rem-off"]');
